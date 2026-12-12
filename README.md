@@ -18,16 +18,12 @@ All project documentation lives in [`docs/`](docs/).
 | [docs/tech-stack.md](docs/tech-stack.md) | Language (C17), build, platform and library choices |
 | [docs/milestones.md](docs/milestones.md) | Milestones M0-M3 and success metrics |
 | [docs/security.md](docs/security.md) | Security considerations and threat notes |
-<<<<<<< HEAD
 | [docs/development.md](docs/development.md) | Build, test and run locally (Podman and native gcc), dependencies, standalone mode |
 
 ## Root files
 
 - `CHANGELOG.md` - release notes
 - `Containerfile` - Linux gcc build/test image (Podman or Docker)
-=======
-| [docs/development.md](docs/development.md) | Build, test and run locally (Podman and native gcc), sibling dependencies |
->>>>>>> 9ddfccbacd073a8d62d3108f8351a2b68cf18551
 
 ## How to reference these docs
 
