@@ -1,0 +1,28 @@
+# Kogatana
+
+**小刀** — *small knife*  
+Scriptable CLI helpers for the Chakai Stack. C17 programs + thin libraries.
+
+## Documentation
+
+All project documentation lives in [`docs/`](docs/).
+
+| Doc | What it covers |
+|-----|----------------|
+| [docs/overview.md](docs/overview.md) | What the project is, in/out of scope, summary |
+| [docs/architecture.md](docs/architecture.md) | Suggested layout, API sketch, best approaches, tradeoffs |
+| [docs/relations.md](docs/relations.md) | Place in the stack and relation to other packages |
+| [docs/tech-stack.md](docs/tech-stack.md) | Language (C17), build, platform and library choices |
+| [docs/milestones.md](docs/milestones.md) | Milestones M0-M3 and success metrics |
+| [docs/security.md](docs/security.md) | Security considerations and threat notes |
+
+## How to reference these docs
+
+- **Inside this repo:** use relative links, e.g. `[architecture](docs/architecture.md)` from the root, or `[relations](relations.md)` between docs.
+- **To a section:** append the heading anchor, e.g. `docs/milestones.md#milestones`.
+- **From another project in `Foundation/`:** repos are siblings, so use `../Kogatana/docs/<doc>.md`.
+- **In chat or commits:** use the short form `Kogatana/docs/<doc>.md` (for example `Kogatana/docs/tech-stack.md`).
+
+## Tech stack at a glance
+
+C17. See [docs/tech-stack.md](docs/tech-stack.md) for details.
