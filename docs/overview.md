@@ -16,7 +16,7 @@ A set of **one-shot CLI tools** (and optional tiny lib) that:
 1. Ask a single question or apply a single style echo
 2. Print a **script-friendly** result on stdout
 3. Use exit codes intentionally
-4. Open the tty via **Kuchi**, style via **Irodori**, optionally a thin **Chakai**/**Toi** program
+4. Open the tty via **Kuchi**, style via **Irodori**; optionally a thin **Chakai**/**Toi** program (optional targets, OFF by default)
 5. **Always** restore the terminal before exit
 6. Do **not** become a second application framework
 
@@ -29,7 +29,11 @@ A set of **one-shot CLI tools** (and optional tiny lib) that:
 | `kogatana input` | Single-line input → print value |
 | `kogatana style` (optional) | Style text to stdout for scripts |
 
-### In scope (after Kuchi + Irodori; soft Chakai OK)
+### In scope
+
+Upstream requirements (Kuchi, Irodori; optional Chakai/Toi): see
+[relations.md#requires](relations.md#requires). Kogatana is independent and consumable
+by tag; cloning this repo alone is enough to build and unit-test it.
 
 - Subcommands above
 - `--out` / stdout contract documented
