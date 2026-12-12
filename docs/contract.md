@@ -85,7 +85,7 @@ Contract-level things NOT yet decided:
 - **Non-tty policy:** explicit `--plain` vs fail on non-tty; exit code for non-tty failure.
 - **Flag spelling:** final flag names (`--prompt`, `--item`, `--placeholder`, `--out`, `--plain`, style flags).
 - **Version flag:** how the executable reports its version (`--version`?).
-- **Frame type for `kuchi_present`:** Kuchi's frame buffer type is TBD upstream; fake and real prompts depend on it.
+- **Frame type for `kuchi_present`:** decided upstream in Kuchi v0.1.0 as a UTF-8 ANSI string (`const char *` + length); `kuchi_fake` captures that string. Still `experimental` until Kuchi v1.0.0.
 - **Toi minimum version:** v0.2.0 assumed from Toi's multi-field milestone; confirm when tagged.
 - **Chakai v0.2.0:** assumed to contain what the optional one-shot target needs; confirm when tagged.
 - **Signals:** exact SIGINT/Ctrl+C exit code (1 vs 2+).
