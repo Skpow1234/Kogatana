@@ -3,9 +3,8 @@
 **小刀** — *small knife*  
 Scriptable CLI helpers for the Chakai Stack. C17 programs + thin libraries.
 
-Inspiration (ideas only, not an API clone): **Gum** — glamorous shell
-prompts and helpers. **Kogatana** is a sharp little blade: one job per
-invocation, then it goes back in the sheath (terminal restored).
+**Kogatana** is a sharp little blade: one job per invocation, then it goes
+back in the sheath (terminal restored). Shell prompts and helpers, nothing more.
 
 ---
 
@@ -45,7 +44,7 @@ by tag; cloning this repo alone is enough to build and unit-test it.
 - Full TUI app framework (use **Chakai** apps instead)
 - SSH multiplexing (**Enpei**)
 - Becoming “bash with training wheels”
-- Cloning Gum flags 1:1
+- Copying another toolkit's flag set
 
 ---
 

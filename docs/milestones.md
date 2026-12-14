@@ -78,3 +78,5 @@ Guidance, not a requirement: start once Kuchi and Irodori have their first tags
 2. Interrupt leaves the terminal usable.
 3. Stdout never polluted with UI chrome in script mode.
 4. Binary stays a helper — apps with real sessions use Chakai, not Kogatana.
+
+Features beyond M3: see [roadmap.md](roadmap.md).
