@@ -4,10 +4,10 @@
 
 | Milestone | Release tag | Requires (upstream) |
 |-----------|-------------|---------------------|
-| M0 — confirm | v0.1.0 (v0.1.1: Irodori v0.2.0 adopted, no CLI change) | Kuchi >= v0.1.0, Irodori >= v0.2.0 (v0.1.0 itself: Irodori >= v0.1.0) |
-| M1 — choose + input | v0.2.0 | Kuchi >= v0.1.0, Irodori >= v0.2.0 |
-| M2 — scripting polish | v0.3.0 | Kuchi >= v0.1.0, Irodori >= v0.2.0 |
-| M3 — style + Toi | v0.4.0 | Kuchi >= v0.1.0, Irodori >= v0.2.0; optional Toi target: Toi >= v0.2.0 (see [relations.md#requires](relations.md#requires)) |
+| M0 — confirm | v0.1.0 (v0.1.1: Irodori v0.2.0 adopted, no CLI change; v0.1.2: Kuchi v0.2.0 adopted, `confirm` works with redirected stdin/stdout, `--print`) | Kuchi >= v0.2.0, Irodori >= v0.2.0 (v0.1.0 itself: Kuchi >= v0.1.0, Irodori >= v0.1.0) |
+| M1 — choose + input | v0.2.0 (still reserved: v0.1.2 is not M1) | Kuchi >= v0.2.0, Irodori >= v0.2.0 |
+| M2 — scripting polish | v0.3.0 | Kuchi >= v0.2.0, Irodori >= v0.2.0 |
+| M3 — style + Toi | v0.4.0 | Kuchi >= v0.2.0, Irodori >= v0.2.0; optional Toi target: Toi >= v0.2.0 (see [relations.md#requires](relations.md#requires)) |
 
 ### M0 — confirm (release: v0.1.0)
 **Goal:** `kogatana confirm` works as a one-shot prompt with a guaranteed terminal restore.
@@ -21,11 +21,11 @@
 
 **Scope notes (honest status):**
 - Verified on Linux (gcc 15 in Podman, `-Werror`: Debug, Release, ASan + UBSan; Kuchi and Irodori fetched by tag `v0.1.0` from a clean build directory; the 22 pty scenarios repeated 50 times serially and 30 times in parallel without a failure). **Not** run on native Windows / MSVC (the Windows CI job is configured but unverified, and Kuchi's Windows backend has never run), and the binary has only been driven through a pseudo-terminal, not a real terminal emulator (Windows Terminal, xterm, ...).
-- `confirm` needs a terminal on **both** stdin and stdout (Kuchi v0.1.0 draws on fd 1 and reads fd 0): with a piped stdout or stdin it exits 3. Recorded as "needs Kuchi change" in [contract.md](contract.md#open-items).
+- v0.1.0 / v0.1.1 needed a terminal on **both** stdin and stdout (Kuchi v0.1.0 drew on fd 1 and read fd 0): with a piped stdout or stdin they exited 3. **v0.1.2 removes that limitation** with Kuchi v0.2.0 (`kuchi_open_ex`, controlling terminal): `x=$(kogatana confirm --print "Sure?")`, `| tee` and `> file` work; exit 3 now means "no controlling terminal". v0.1.2 verification (Linux, gcc 15 in Podman, `-Werror`: Debug, Release, ASan + UBSan, all 43 pty scenarios repeated 20 times serially in each of the three builds and 20 times in parallel in Debug and ASan + UBSan, no failure) is recorded in `CHANGELOG.md`; it is **not** verified on native Windows (Kuchi's `CONIN$` / `CONOUT$` path is compile-checked only there) or in a real terminal emulator. See [contract.md](contract.md#where-the-ui-is-drawn).
 - v0.1.0 clipped with a small own clip over `irodori_width` and picked the accent colour per level by hand (Irodori v0.1.0 had no truncate or degrade). **v0.1.1** replaces both with Irodori v0.2.0 (`irodori_truncate`, `irodori_degrade` through `irodori_render`); the CLI is unchanged, and the only visible byte change is the 256-colour accent (index 73 instead of 74). See [contract.md](contract.md#open-items) and `CHANGELOG.md`. v0.1.1 verification is recorded there; the "Verified on Linux" line above describes v0.1.0.
 - No Chakai / Toi / Ishidatami: the prompt loop is hand-rolled on Kuchi + Irodori.
 
-**Requires:** Kuchi >= v0.1.0, Irodori >= v0.2.0.
+**Requires:** Kuchi >= v0.2.0 (v0.1.2), Irodori >= v0.2.0.
 
 ### M1 — choose + input (release: v0.2.0)
 **Goal:** `choose` and `input` print their result on stdout with clean cancel paths.
@@ -37,7 +37,7 @@
 
 **Verify:** `ctest -L unit` (piped stdout holds only the selection/value; cancel exits 1); manual `kogatana choose --item dark --item light` on a real tty.
 
-**Requires:** Kuchi >= v0.1.0, Irodori >= v0.2.0. (The prompts use a minimal hand-rolled loop; no Chakai/Toi needed.)
+**Requires:** Kuchi >= v0.2.0, Irodori >= v0.2.0. (The prompts use a minimal hand-rolled loop; no Chakai/Toi needed.)
 
 ### M2 — scripting polish (release: v0.3.0)
 **Goal:** the commands behave predictably in scripts and CI, including without a tty.
@@ -49,7 +49,7 @@
 
 **Verify:** `ctest -L unit` in CI (Podman image) passes; piped-stdin runs behave per the non-tty policy.
 
-**Requires:** Kuchi >= v0.1.0, Irodori >= v0.2.0.
+**Requires:** Kuchi >= v0.2.0, Irodori >= v0.2.0.
 
 ### M3 — style + Toi (release: v0.4.0)
 **Goal:** add the optional `style` subcommand and, only if needed, a Toi-backed multi-field prompt.
@@ -60,7 +60,7 @@
 
 **Verify:** `ctest -L unit` covers `style` output; the Toi target builds with `-DKOGATANA_WITH_TOI=ON` and its integration run passes on a real tty.
 
-**Requires:** Kuchi >= v0.1.0, Irodori >= v0.2.0; the optional Toi target (`KOGATANA_WITH_TOI`) needs Toi >= v0.2.0 (Ishidatami arrives transitively).
+**Requires:** Kuchi >= v0.2.0, Irodori >= v0.2.0; the optional Toi target (`KOGATANA_WITH_TOI`) needs Toi >= v0.2.0 (Ishidatami arrives transitively).
 
 ---
 

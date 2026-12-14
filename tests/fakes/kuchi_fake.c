@@ -20,6 +20,9 @@ void kuchi_fake_reset(void)
 {
     memset(&kuchi_fake, 0, sizeof kuchi_fake);
     kuchi_fake.open_result = KUCHI_OK;
+    kuchi_fake.stdio_is_tty = 1;
+    kuchi_fake.has_controlling_tty = 1;
+    kuchi_fake.fds_are_tty = 1;
     kuchi_fake.enter_alt_result = KUCHI_OK;
     kuchi_fake.present_result = KUCHI_OK;
     kuchi_fake.present_fail_after = -1;
@@ -179,22 +182,64 @@ static void check_open(void)
     }
 }
 
-int kuchi_open(KuchiTerm **out)
+/* Shared tail of the open functions: a failed open has no effect (nothing is left open). */
+static int finish_open(KuchiTerm **out, int tty_ok, int err_if_not, int controlling)
 {
-    kuchi_fake.open_calls++;
-    if (out == NULL) {
-        return KUCHI_ERR_ARG;
-    }
-    *out = NULL;
     if (kuchi_fake.is_open) {
         return KUCHI_ERR_STATE;
     }
     if (kuchi_fake.open_result != KUCHI_OK) {
         return kuchi_fake.open_result;
     }
+    if (!tty_ok) {
+        return err_if_not;
+    }
     kuchi_fake.is_open = 1;
+    kuchi_fake.controlling_opens += controlling;
     *out = g_handle;
     return KUCHI_OK;
+}
+
+int kuchi_open(KuchiTerm **out)
+{
+    kuchi_fake.open_calls++;
+    kuchi_fake.plain_open_calls++;
+    if (out == NULL) {
+        return KUCHI_ERR_ARG;
+    }
+    *out = NULL;
+    return finish_open(out, kuchi_fake.stdio_is_tty, KUCHI_ERR_NOT_TTY, 0);
+}
+
+int kuchi_open_ex(KuchiTerm **out, const KuchiOpenOptions *opts)
+{
+    unsigned flags = opts != NULL ? opts->flags : 0u;
+
+    kuchi_fake.open_calls++;
+    kuchi_fake.open_ex_calls++;
+    kuchi_fake.last_opts_null = opts == NULL;
+    kuchi_fake.last_flags = flags;
+    kuchi_fake.last_in_fd = opts != NULL ? opts->in_fd : 0;
+    kuchi_fake.last_out_fd = opts != NULL ? opts->out_fd : 0;
+    if (out == NULL) {
+        return KUCHI_ERR_ARG;
+    }
+    *out = NULL;
+    if ((flags & ~(KUCHI_OPEN_CONTROLLING_TTY | KUCHI_OPEN_FDS)) != 0u ||
+        ((flags & KUCHI_OPEN_CONTROLLING_TTY) != 0u && (flags & KUCHI_OPEN_FDS) != 0u)) {
+        return KUCHI_ERR_ARG;
+    }
+    if (flags == KUCHI_OPEN_CONTROLLING_TTY) {
+        /* stdin / stdout / stderr are ignored on purpose */
+        return finish_open(out, kuchi_fake.has_controlling_tty, KUCHI_ERR_NO_TTY, 1);
+    }
+    if (flags == KUCHI_OPEN_FDS) {
+        if (opts->in_fd < 0 || opts->out_fd < 0) {
+            return KUCHI_ERR_ARG;
+        }
+        return finish_open(out, kuchi_fake.fds_are_tty, KUCHI_ERR_NOT_TTY, 0);
+    }
+    return finish_open(out, kuchi_fake.stdio_is_tty, KUCHI_ERR_NOT_TTY, 0); /* = kuchi_open */
 }
 
 void kuchi_close(KuchiTerm *t)
@@ -307,6 +352,8 @@ const char *kuchi_strerror(int code)
         return "ok";
     case KUCHI_ERR_NOT_TTY:
         return "fake: not a tty";
+    case KUCHI_ERR_NO_TTY:
+        return "fake: no controlling terminal";
     case KUCHI_ERR_IO:
         return "fake: I/O error";
     case KUCHI_ERR_UNSUPPORTED:

@@ -45,8 +45,10 @@ TEST(version_macros_match_the_build)
 
 TEST(upstream_headers_are_at_least_the_required_versions)
 {
-    /* docs/relations.md: Kuchi >= v0.1.0, Irodori >= v0.2.0 (truncate, degrade) */
-    KT_CHECK(KUCHI_VERSION_MAJOR > 0 || KUCHI_VERSION_MINOR >= 1);
+    /* docs/relations.md: Kuchi >= v0.2.0 (kuchi_open_ex), Irodori >= v0.2.0 (truncate, degrade) */
+    KT_CHECK(KUCHI_VERSION_MAJOR > 0 || KUCHI_VERSION_MINOR >= 2);
+    KT_CHECK_EQ(KUCHI_ERR_NO_TTY, -7);
+    KT_CHECK_EQ(KUCHI_OPEN_CONTROLLING_TTY, 1);
     KT_CHECK(IRODORI_VERSION_MAJOR > 0 || IRODORI_VERSION_MINOR >= 2);
 }
 
@@ -74,11 +76,42 @@ TEST(confirm_help_documents_keys_and_exit_codes)
     KT_CHECK(strstr(c.out, "0  yes") != NULL);
     KT_CHECK(strstr(c.out, "1  no, or cancelled") != NULL);
     KT_CHECK(strstr(c.out, "2  usage error") != NULL);
-    KT_CHECK(strstr(c.out, "3  no terminal") != NULL);
+    KT_CHECK(strstr(c.out, "3  no controlling terminal") != NULL);
     KT_CHECK(strstr(c.out, "4  terminal error") != NULL);
+    KT_CHECK(strstr(c.out, "stdin and stdout must both") == NULL); /* the v0.1.x limitation */
     KT_CHECK(strstr(c.out, "Are you sure?") != NULL);
     KT_CHECK_STR(c.err, "");
     KT_CHECK_EQ(kuchi_fake.open_calls, 0);
+}
+
+TEST(confirm_help_documents_print_and_the_terminal_rules)
+{
+    char *const v[] = {"kogatana", "confirm", "--help"};
+    KtCapture c;
+
+    KT_CHECK_EQ(RUN(&c, v), 0);
+    KT_CHECK(strstr(c.out, "--print") != NULL);
+    KT_CHECK(strstr(c.out, "\"yes\" or \"no\"") != NULL);
+    KT_CHECK(strstr(c.out, "nothing when cancelled") != NULL);
+    KT_CHECK(strstr(c.out, "by default nothing is written to stdout") != NULL);
+    KT_CHECK(strstr(c.out, "Piped stdin is not read") != NULL);
+    KT_CHECK_EQ(kuchi_fake.open_calls, 0);
+}
+
+TEST(print_runs_through_the_dispatcher)
+{
+    char *const v[] = {"kogatana", "confirm", "--print", "Q?"};
+    KtCapture c;
+
+    kuchi_fake_reset();
+    kuchi_fake_script("y");
+    {
+        KogatanaIo io = kt_io(&c);
+
+        KT_CHECK_EQ(kogatana_run((int)(sizeof v / sizeof v[0]), v, &io), 0);
+    }
+    KT_CHECK_STR(c.out, "yes\n");
+    KT_CHECK_STR(c.err, "");
 }
 
 TEST(help_text_by_topic)
@@ -149,6 +182,8 @@ int main(int argc, char **argv)
         KT_CASE(upstream_headers_are_at_least_the_required_versions),
         KT_CASE(help_goes_to_stdout_and_exits_0),
         KT_CASE(confirm_help_documents_keys_and_exit_codes),
+        KT_CASE(confirm_help_documents_print_and_the_terminal_rules),
+        KT_CASE(print_runs_through_the_dispatcher),
         KT_CASE(help_text_by_topic),
         KT_CASE(no_command_is_a_usage_error_on_stderr),
         KT_CASE(unknown_option_is_a_usage_error_and_never_opens_the_terminal),

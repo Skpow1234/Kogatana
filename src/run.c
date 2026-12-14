@@ -15,13 +15,17 @@ static const char k_help_general[] =
 static const char k_help_confirm[] =
     "Usage: kogatana confirm [options] [--] [PROMPT]\n"
     "\n"
-    "Ask a yes/no question on the terminal. The answer is the exit code; nothing is\n"
-    "written to stdout. The prompt UI is drawn on the alternate screen.\n"
+    "Ask a yes/no question on the controlling terminal. The answer is the exit code;\n"
+    "by default nothing is written to stdout. The keys are read from the terminal and\n"
+    "the prompt is drawn there (alternate screen), never on stdin/stdout, so it works in\n"
+    "x=$(kogatana confirm --print ...), in pipes and with redirects. Piped stdin is not read.\n"
     "\n"
     "Options:\n"
     "  -p, --prompt TEXT         the question (or give it as PROMPT); default \"" KOGATANA_DEFAULT_PROMPT
     "\"\n"
     "  -d, --default yes|no|none what Enter answers; none (the default) ignores Enter\n"
+    "      --print               also write \"yes\" or \"no\" and a newline to stdout\n"
+    "                            (nothing when cancelled)\n"
     "  -h, --help                show this help\n"
     "\n"
     "Keys: y = yes, n = no, Enter = the default, Esc / Ctrl+C / Ctrl+D = cancel.\n"
@@ -30,8 +34,8 @@ static const char k_help_confirm[] =
     "  0  yes\n"
     "  1  no, or cancelled\n"
     "  2  usage error\n"
-    "  3  no terminal (stdin and stdout must both be a terminal)\n"
-    "  4  terminal error (I/O failure, input closed, ...)\n";
+    "  3  no controlling terminal\n"
+    "  4  terminal error (I/O failure, input closed, stdout not writable, ...)\n";
 
 const char *kogatana_help_text(KogatanaCommand topic)
 {

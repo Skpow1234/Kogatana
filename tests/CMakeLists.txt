@@ -1,7 +1,8 @@
 # Unit tests (label "unit"): the real arg parser, state machine, views and Irodori, with the
 # terminal replaced by tests/fakes/kuchi_fake.c (scripted keys in, captured frames out). The
 # fake defines the kuchi_* functions; the Kuchi HEADERS are the real, fetched ones.
-# Integration tests (label "integration", Linux): the real kogatana binary inside a pty.
+# Integration tests (label "integration", Linux): the real kogatana binary with a pty as its
+# controlling terminal and stdin/stdout/stderr redirected in every combination (or no ctty).
 
 # Registers every TEST(name) of tests/<suite>.c as its own CTest test "<suite>.<name>".
 function(kogatana_add_unit_test suite)
@@ -49,7 +50,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING)
       yes_key no_key enter_default_yes enter_default_no enter_without_default
       esc ctrl_c ctrl_d other_keys_are_ignored resize sigterm sigint_signal
       stderr_redirected truecolor_frame color256_frame color16_frame hostile_prompt utf8_prompt
-      not_a_tty_all not_a_tty_stdout_pipe not_a_tty_stdin_pipe usage_error help version)
+      no_ctty_all no_ctty_stdin_tty_stdout_pipe no_ctty_stdin_pipe_stdout_tty
+      no_ctty_stdio_are_terminals no_ctty_print
+      redirect_stdout_pipe_yes redirect_stdout_file_no redirect_enter_default
+      redirect_stdin_pipe_is_not_read redirect_esc redirect_ctrl_c redirect_ctrl_d
+      redirect_other_keys_are_ignored redirect_resize redirect_all_three redirect_sigterm
+      print_yes_pipe print_no_file print_enter_default print_on_the_terminal
+      print_stdout_not_writable stdout_not_writable_without_print
+      usage_error help version)
     add_test(NAME test_confirm_pty.${_scenario}
              COMMAND test_confirm_pty $<TARGET_FILE:kogatana> ${_scenario})
     set_tests_properties(test_confirm_pty.${_scenario} PROPERTIES LABELS integration TIMEOUT 60)

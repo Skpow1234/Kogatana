@@ -22,7 +22,7 @@ extern "C" {
 /* Keep in sync with project(Kogatana VERSION ...) in CMakeLists.txt (checked at configure time). */
 #define KOGATANA_VERSION_MAJOR 0
 #define KOGATANA_VERSION_MINOR 1
-#define KOGATANA_VERSION_PATCH 1
+#define KOGATANA_VERSION_PATCH 2
 
 #define KOGATANA_STR_(x) #x
 #define KOGATANA_STR(x) KOGATANA_STR_(x)
@@ -45,8 +45,8 @@ typedef enum {
     KOGATANA_EXIT_YES = 0,     /* confirmed (also: --help / --version succeeded) */
     KOGATANA_EXIT_NO = 1,      /* answered no, or cancelled (Esc, Ctrl+C, Ctrl+D) */
     KOGATANA_EXIT_USAGE = 2,   /* bad command line */
-    KOGATANA_EXIT_NOT_TTY = 3, /* stdin and stdout must both be a terminal (Kuchi v0.1.0) */
-    KOGATANA_EXIT_ERROR = 4    /* terminal I/O error, input closed, out of memory, ... */
+    KOGATANA_EXIT_NO_TERMINAL = 3, /* no controlling terminal (KUCHI_ERR_NO_TTY) */
+    KOGATANA_EXIT_ERROR = 4        /* terminal I/O error, input closed, stdout write failed, ... */
 } KogatanaExit;
 
 /* ------------------------------------------------------------------ */
@@ -56,7 +56,7 @@ typedef enum {
 typedef void (*kogatana_write_fn)(void *ctx, const char *text);
 
 typedef struct {
-    kogatana_write_fn out; /* stdout: --help / --version text; machine results (none for confirm) */
+    kogatana_write_fn out; /* stdout: --help / --version text; the `confirm --print` answer */
     kogatana_write_fn err; /* stderr: usage errors and runtime errors */
     void *ctx;
 } KogatanaIo;
@@ -83,6 +83,7 @@ typedef struct {
     KogatanaCommand help_topic; /* HELP only: CONFIRM for `confirm --help`, NONE for general help */
     const char *prompt;         /* CONFIRM: points into argv or at KOGATANA_DEFAULT_PROMPT */
     KogatanaDefault def;        /* CONFIRM */
+    int print;                  /* CONFIRM: 1 = --print: write "yes" / "no" to stdout */
     char error[192];            /* set when the parse fails (sanitized, no newline) */
 } KogatanaArgs;
 
@@ -148,8 +149,12 @@ int kogatana_confirm_view(char *dst, size_t cap, const KogatanaConfirm *s, int c
 int kogatana_confirm_exit_code(KogatanaDecision d);
 
 /*
- * Run the interactive prompt on the real terminal through Kuchi: open, alt screen, loop,
- * close (always, on every path). Returns a KogatanaExit value. Writes errors to io->err.
+ * Run the interactive prompt on the CONTROLLING terminal through Kuchi (kuchi_open_ex with
+ * KUCHI_OPEN_CONTROLLING_TTY; stdin, stdout and stderr may be anything and are never used for
+ * the UI or the keys): open, alt screen, loop, close (always, on every path). Returns a
+ * KogatanaExit value. Writes errors to io->err. With args->print, a yes/no answer is written
+ * to io->out ("yes\n" / "no\n") AFTER the terminal has been restored; nothing on cancel or
+ * on any error.
  */
 int kogatana_confirm_run(const KogatanaArgs *args, const KogatanaIo *io);
 

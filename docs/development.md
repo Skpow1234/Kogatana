@@ -2,10 +2,11 @@
 
 How to build, test and run Kogatana locally (layout: [architecture.md](architecture.md)).
 
-Kogatana is a set of executables. Interactive commands need a real terminal on **both**
-stdin and stdout (Kuchi v0.1.0 limitation, see [contract.md](contract.md#where-the-ui-is-drawn)),
-so use `podman run -it` to try them by hand. `--help`, `--version` and usage errors work
-without a terminal.
+Kogatana is a set of executables. Interactive commands need a **controlling terminal** (not
+necessarily on stdin/stdout: since v0.1.2 they use Kuchi v0.2.0's `KUCHI_OPEN_CONTROLLING_TTY`, see
+[contract.md](contract.md#where-the-ui-is-drawn)), so use `podman run -it` to try them by hand
+(without `-t` the container has no controlling terminal and `confirm` exits 3). `--help`, `--version` and
+usage errors work without a terminal.
 
 CMake options: `-DKOGATANA_WARNINGS_AS_ERRORS=ON` (CI uses it on Linux) and
 `-DKOGATANA_BUILD_TESTS=OFF` (tests default to ON only when Kogatana is the top-level project).
@@ -83,7 +84,7 @@ Dependencies are resolved by git tag with CMake `FetchContent`, declared in
 ```cmake
 # cmake/Dependencies.cmake
 include(FetchContent)
-set(KUCHI_TAG "v0.1.0" CACHE STRING "Kuchi git tag to fetch (use a vX.Y.Z tag once released)")
+set(KUCHI_TAG "v0.2.0" CACHE STRING "Kuchi git tag to fetch (use a vX.Y.Z tag once released)")
 FetchContent_Declare(kuchi
   GIT_REPOSITORY https://github.com/Skpow1234/Kuchi.git
   GIT_TAG        ${KUCHI_TAG})
@@ -98,8 +99,8 @@ FetchContent_MakeAvailable(irodori) # provides Irodori::irodori
 
 - One CACHE variable per dependency: `KUCHI_TAG`, `IRODORI_TAG` (and `CHAKAI_TAG`,
   `TOI_TAG` for the optional targets).
-- **Pins:** v0.1.1 pins `KUCHI_TAG` to `v0.1.0` and `IRODORI_TAG` to `v0.2.0` (v0.1.0 pinned both
-  to `v0.1.0`). Bump them only after the upstream tag exists, then run the unit and integration
+- **Pins:** v0.1.2 pins `KUCHI_TAG` to `v0.2.0` and `IRODORI_TAG` to `v0.2.0` (v0.1.1 pinned Kuchi
+  `v0.1.0`; v0.1.0 pinned both to `v0.1.0`). Bump them only after the upstream tag exists, then run the unit and integration
   tests.
 - **Order:** FetchContent keeps the first declaration of a name. Kuchi and Irodori have no
   upstream dependencies, so nothing overlaps; if an optional target (Chakai, Toi) is added later,
@@ -169,7 +170,7 @@ Keep personal overrides in `CMakeUserPresets.json` (gitignored):
 }
 ```
 
-**Release flow:** tag the upstream (e.g. Kuchi `v0.1.0`) -> bump `KUCHI_TAG` here ->
+**Release flow:** tag the upstream (e.g. Kuchi `v0.2.0`) -> bump `KUCHI_TAG` here ->
 run the integration tests (`ctest -L integration`, drives the binary through a pty; Linux only).
 
 ---
@@ -183,13 +184,13 @@ Fakes replace upstream **behavior** (tty I/O), never upstream headers.
 | CTest label | What it covers | Needs |
 |-------------|----------------|-------|
 | `unit` | Argument parsing, the key state machine, view goldens at every colour level, truncation and sanitizing at the cut, Irodori degrade per level, exit codes and restore on every path, help/version; the prompt is driven by `kuchi_fake` (scripted keys in, captured frames out) | No terminal, no network |
-| `integration` | The real `kogatana` binary (real Kuchi/Irodori) inside a pseudo-terminal it creates: keys, resize, signals, colour frames at truecolor / 256 / 16, termios restored, not-a-tty cases (`tests/test_confirm_pty.c`, Linux only) | A pty (works in a plain Podman container); no Windows console test |
+| `integration` | The real `kogatana` binary (real Kuchi/Irodori) inside a pseudo-terminal it creates: keys, resize, signals, colour frames at truecolor / 256 / 16, termios restored, stdin/stdout/stderr redirected in every combination (pipe, file, `/dev/null`, `/dev/full`) with the pty as controlling terminal, `--print` output bytes, and a `setsid` child with no controlling terminal -> exit 3 (`tests/test_confirm_pty.c`, Linux only) | A pty (works in a plain Podman container); no Windows console test |
 
 Fakes:
 
 | Fake | Replaces upstream behavior | What it provides | Path |
 |------|---------------------------|--------------------------------|--------------|
-| `kuchi_fake` | Kuchi tty I/O: scripted keys in, captured frames out | Every function of `kuchi/kuchi.h` the prompts call: `kuchi_open` (configurable result), `kuchi_close`, `kuchi_enter_alt` / `kuchi_leave_alt`, `kuchi_size`, `kuchi_color_level`, `kuchi_poll` (scripted key/resize/error events; `KUCHI_ERR_IO` when the script runs dry, like closed input), `kuchi_present` (captures frames, can be told to fail), `kuchi_strerror`; it counts open/close/alt calls so tests can prove the terminal was restored | `tests/fakes/kuchi_fake.c` |
+| `kuchi_fake` | Kuchi tty I/O: scripted keys in, captured frames out | Every function of `kuchi/kuchi.h` the prompts call: `kuchi_open` and `kuchi_open_ex` (they follow Kuchi v0.2.0: `kuchi_open` needs stdin+stdout terminals -> `KUCHI_ERR_NOT_TTY`; `KUCHI_OPEN_CONTROLLING_TTY` ignores stdio and needs a controlling terminal -> `KUCHI_ERR_NO_TTY`; `KUCHI_OPEN_FDS`; bad flags -> `KUCHI_ERR_ARG`; knobs `stdio_is_tty`, `has_controlling_tty`, `fds_are_tty`, `open_result`; it records which open was used and with which flags), `kuchi_close`, `kuchi_enter_alt` / `kuchi_leave_alt`, `kuchi_size`, `kuchi_color_level`, `kuchi_poll` (scripted key/resize/error events; `KUCHI_ERR_IO` when the script runs dry, like closed input), `kuchi_present` (captures frames, can be told to fail), `kuchi_strerror`; it counts open/close/alt calls so tests can prove the terminal was restored | `tests/fakes/kuchi_fake.c` |
 
 Irodori is pure (styling, width, truncate, degrade), so it is used for real in unit tests; no fake is planned.
 Tests never hard-code the Kogatana version: the unit tests compare against `project(VERSION)`
@@ -220,7 +221,7 @@ cmake --build build-linux
 ctest --test-dir build-linux -L unit --output-on-failure
 ```
 
-Trying `kogatana confirm` by hand needs `-it`; the tests do not (they create their own pty). With stdout or stdin piped, `confirm` exits 3 (see [contract.md](contract.md#where-the-ui-is-drawn)).
+Trying `kogatana confirm` by hand needs `-it` (a controlling terminal); the tests do not (they create their own pty and make it the controlling terminal of the child). With `-it`, stdin/stdout may be piped (`confirm --print "Q?" | cat`); without a controlling terminal `confirm` exits 3 (see [contract.md](contract.md#where-the-ui-is-drawn)).
 
 If the mount is empty, run `podman machine start` first and make sure the repo
 is under a folder shared with the Podman machine (`C:\Users\...` by default).

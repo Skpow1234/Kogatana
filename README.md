@@ -3,27 +3,33 @@
 **小刀** — *small knife*  
 Scriptable CLI helpers for the Chakai Stack. C17 programs + thin libraries.
 
-Requires: Kuchi >= v0.1.0, Irodori >= v0.2.0 (optional targets: Chakai >= v0.2.0, Toi >= v0.2.0). See [docs/relations.md](docs/relations.md#requires).
+Requires: Kuchi >= v0.2.0, Irodori >= v0.2.0 (optional targets: Chakai >= v0.2.0, Toi >= v0.2.0). See [docs/relations.md](docs/relations.md#requires).
 
 ## Status
 
-M0 (`confirm`, tag v0.1.0; v0.1.1 adopts Irodori v0.2.0 for prompt truncation and colour degrade, no CLI change) is implemented; `choose`, `input` and `style` come later
+M0 (`confirm`, tag v0.1.0; v0.1.1 adopts Irodori v0.2.0 for prompt truncation and colour degrade, no CLI change; v0.1.2 adopts Kuchi v0.2.0 so `confirm` works with redirected stdin/stdout, and adds `--print`) is implemented; `choose`, `input` and `style` come later
 (see [docs/milestones.md](docs/milestones.md)).
 
 ```text
-kogatana confirm [--prompt TEXT | TEXT] [--default yes|no|none]
+kogatana confirm [--prompt TEXT | TEXT] [--default yes|no|none] [--print]
 kogatana --help | --version
 ```
 
 ```bash
 if kogatana confirm "Apply changes?" --default no; then echo applied; fi
 kogatana confirm --prompt "Continue?"; echo "exit=$?"
+answer=$(kogatana confirm --print --default no "Delete everything?")   # "yes", "no" or "" (cancelled)
+kogatana confirm "Proceed?" | tee /dev/null; echo "exit=${PIPESTATUS[0]}"
 ```
 
 `y`/`n` answer, Enter takes `--default`, Esc/Ctrl+C/Ctrl+D cancel. Exit codes: `0` yes, `1` no or
-cancelled, `2` usage error, `3` no terminal, `4` terminal error. The answer is the exit code; nothing is
-written to stdout. `confirm` needs a terminal on **both** stdin and stdout (Kuchi v0.1.0), so
-`$(kogatana confirm ...)` and `echo y | kogatana confirm` exit 3. Details:
+cancelled, `2` usage error, `3` no controlling terminal, `4` terminal error. The answer is the exit code;
+by default nothing is written to stdout. `--print` also writes `yes` or `no` (plus a newline) to stdout,
+and nothing when cancelled. The prompt is drawn on, and the keys are read from, the **controlling
+terminal** (Kuchi v0.2.0), so `x=$(kogatana confirm --print ...)`, `kogatana confirm | tee` and
+`kogatana confirm > file` work; stdin is never read (`echo y | kogatana confirm` still asks on the
+terminal). Exit 3 means there is no controlling terminal at all (a daemon, `setsid`, most CI runners).
+Not verified: native Windows, real terminal emulators. Details:
 [docs/contract.md](docs/contract.md#cli-confirm-m0).
 
 Build and test (Linux, Podman; Kuchi and Irodori are fetched by tag):

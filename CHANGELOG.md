@@ -6,6 +6,56 @@ All notable changes to this project are documented here, in the style of
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-14
+
+Kuchi v0.2.0 adopted: `kogatana confirm` now works when stdin and/or stdout are not terminals
+(`x=$(kogatana confirm --print "Sure?")`, `kogatana confirm | tee`, `kogatana confirm > file`,
+`< /dev/null`). Released as a patch (not the v0.2.0 of the tag scheme, which stays reserved for M1
+`choose` / `input`); see [docs/contract.md](docs/contract.md#versioning) for the rule on feature
+additions without a milestone. `project(VERSION)` and `KOGATANA_VERSION_*` are 0.1.2.
+
+- Build: `KUCHI_TAG` is now `v0.2.0` (Irodori stays `v0.2.0`). Requires: Kuchi >= v0.2.0.
+- Changed: `confirm` opens the controlling terminal with `kuchi_open_ex(KUCHI_OPEN_CONTROLLING_TTY)`
+  (`/dev/tty`; `CONIN$` / `CONOUT$` on Windows) instead of `kuchi_open`. The keys and the UI use
+  that terminal; fds 0, 1 and 2 are never read, written or tested. There is no fallback to
+  `kuchi_open`. Stdin is not read: `echo y | kogatana confirm` still asks on the terminal.
+- Changed (behaviour): exit code **3** now means "no controlling terminal" (`KUCHI_ERR_NO_TTY`;
+  stderr: `kogatana: no controlling terminal (...)`). The v0.1.x exit-3 case "stdin and stdout must
+  both be a terminal" is gone: a piped or redirected stdin/stdout now works. Other exit codes
+  (0 yes, 1 no/cancel, 2 usage, 4 terminal error) and the key map are unchanged. Anything that
+  worked in v0.1.1 (stdin and stdout both terminals) behaves the same. The internal enum value
+  `KOGATANA_EXIT_NOT_TTY` is now `KOGATANA_EXIT_NO_TERMINAL`.
+- Added: `--print` (long form only, no value, repeatable): also write `yes` or `no` plus a newline
+  to stdout after the terminal is restored; nothing on cancel or on any error. Without it stdout
+  stays empty, as before. Documented in the help text, the README and `docs/contract.md`.
+- Added: if the answer (or the `--help` / `--version` text) cannot be written to stdout, `main`
+  now exits 4 with `kogatana: cannot write to stdout` instead of ignoring the error (before, a
+  write error was silent and the exit code was 0).
+- Tests: 115 -> 134 unit cases (+19) and 24 -> 43 pty scenarios (+19: -3 old `not_a_tty_*`, +22
+  new), 177 CTest tests in all (was 139). `tests/fakes/kuchi_fake.*` gained `kuchi_open_ex` and
+  `KUCHI_ERR_NO_TTY` (behaviour only; the header is the fetched Kuchi v0.2.0 one) with knobs for
+  stdio-is-a-tty / has-a-controlling-terminal and a record of the flags used. New unit cases:
+  open flags used, no fallback to `kuchi_open`, `NO_TTY` -> exit 3, an unexpected `NOT_TTY` -> 4,
+  stdio not being terminals no longer matters, `--print` parsing (default off, anywhere, repeated,
+  `--print=x`, `--`, as an option value), `--print` output for yes / no / Enter-default, nothing
+  on cancel or error, written after restore, unchanged frame, stdout empty without `--print`,
+  help text. Replaced: the three `not_a_tty_*` pty scenarios and `no_terminal_exits_3_...` (they
+  encoded the old "not a tty -> 3" behaviour) are now `no_ctty_*` / `no_controlling_terminal_...`:
+  exit 3 only when the child has no controlling terminal (a `setsid` child), also when 0/1 are
+  terminals. New pty scenarios drive the real binary with a pty as controlling terminal and
+  stdin from `/dev/null` or a pipe and stdout to a pipe, a file or `/dev/full`: y / n / Enter /
+  Esc / Ctrl+C / Ctrl+D / ignored keys / resize / SIGTERM, exact stdout bytes (empty by default,
+  `yes\n` / `no\n` with `--print`), the piped stdin left unread, the terminal restored, nothing
+  drawn without a controlling terminal.
+- Verified (Linux, gcc 15.3 in Podman, `-Werror`): Debug, Release and ASan + UBSan all pass 177/177;
+  the 43 pty scenarios repeated 20 times serially in each of the three builds and 20 times in
+  parallel (`-j8`) in Debug and ASan + UBSan without a failure; a mutation check (calling
+  `kuchi_open` instead of `kuchi_open_ex`) fails 27 tests. **Not verified:** native Windows (the
+  `CONIN$` / `CONOUT$` path is compile-checked only upstream; the Windows CI job has not run), real
+  terminal emulators (only a pseudo-terminal), background jobs (`SIGTTOU`).
+- Docs: contract (versioning rule, CLI grammar, `--print`, exit 3, streams, "where the UI is
+  drawn", open items: the "needs Kuchi change" item is resolved), relations, development,
+  architecture, milestones, README.
 ## [0.1.1] - 2026-12-14
 
 Dependency bump, no CLI change: Irodori v0.2.0 is adopted. Chosen as a patch release (not the

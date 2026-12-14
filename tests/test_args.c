@@ -283,6 +283,104 @@ TEST(invalid_arguments_to_the_parser)
     KT_CHECK_EQ(kogatana_parse_args(3, null_arg, &a), KOGATANA_EXIT_USAGE);
 }
 
+TEST(print_is_off_by_default)
+{
+    char *const v[] = {"kogatana", "confirm", "Q?"};
+    char *const bare[] = {"kogatana", "confirm"};
+    KogatanaArgs a;
+
+    KT_CHECK_EQ(PARSE(a, v), KOGATANA_EXIT_YES);
+    KT_CHECK_EQ(a.print, 0);
+    KT_CHECK_EQ(PARSE(a, bare), KOGATANA_EXIT_YES);
+    KT_CHECK_EQ(a.print, 0);
+}
+
+TEST(print_flag_is_accepted_anywhere)
+{
+    char *const first[] = {"kogatana", "confirm", "--print", "Sure?"};
+    char *const last[] = {"kogatana", "confirm", "Sure?", "--print"};
+    char *const mixed[] = {"kogatana", "confirm", "-d", "yes", "--print", "-p", "Sure?"};
+    char *const alone[] = {"kogatana", "confirm", "--print"};
+    KogatanaArgs a;
+
+    KT_CHECK_EQ(PARSE(a, first), KOGATANA_EXIT_YES);
+    KT_CHECK_EQ(a.print, 1);
+    KT_CHECK_STR(a.prompt, "Sure?");
+    KT_CHECK_EQ(PARSE(a, last), KOGATANA_EXIT_YES);
+    KT_CHECK_EQ(a.print, 1);
+    KT_CHECK_STR(a.prompt, "Sure?");
+    KT_CHECK_EQ(PARSE(a, mixed), KOGATANA_EXIT_YES);
+    KT_CHECK_EQ(a.print, 1);
+    KT_CHECK_EQ(a.def, KOGATANA_DEFAULT_YES);
+    KT_CHECK_STR(a.prompt, "Sure?");
+    KT_CHECK_EQ(PARSE(a, alone), KOGATANA_EXIT_YES);
+    KT_CHECK_EQ(a.print, 1);
+    KT_CHECK_STR(a.prompt, KOGATANA_DEFAULT_PROMPT);
+}
+
+TEST(print_flag_may_be_repeated)
+{
+    char *const v[] = {"kogatana", "confirm", "--print", "--print", "Q?"};
+    KogatanaArgs a;
+
+    KT_CHECK_EQ(PARSE(a, v), KOGATANA_EXIT_YES);
+    KT_CHECK_EQ(a.print, 1);
+}
+
+TEST(print_takes_no_value_and_has_no_abbreviation)
+{
+    char *const eq[] = {"kogatana", "confirm", "--print=yes", "Q?"};
+    char *const abbrev[] = {"kogatana", "confirm", "--pri", "Q?"};
+    char *const upper[] = {"kogatana", "confirm", "--PRINT", "Q?"};
+    char *const short_opt[] = {"kogatana", "confirm", "-P", "Q?"};
+    KogatanaArgs a;
+
+    KT_CHECK_EQ(PARSE(a, eq), KOGATANA_EXIT_USAGE);
+    KT_CHECK_STR(a.error, "unknown option: '--print=yes'");
+    KT_CHECK_EQ(PARSE(a, abbrev), KOGATANA_EXIT_USAGE);
+    KT_CHECK_EQ(PARSE(a, upper), KOGATANA_EXIT_USAGE);
+    KT_CHECK_EQ(PARSE(a, short_opt), KOGATANA_EXIT_USAGE);
+}
+
+TEST(print_as_text_after_double_dash_or_as_an_option_value)
+{
+    char *const dd[] = {"kogatana", "confirm", "--", "--print"};
+    char *const val[] = {"kogatana", "confirm", "--prompt", "--print"};
+    KogatanaArgs a;
+
+    KT_CHECK_EQ(PARSE(a, dd), KOGATANA_EXIT_YES);
+    KT_CHECK_EQ(a.print, 0); /* just the prompt text */
+    KT_CHECK_STR(a.prompt, "--print");
+    KT_CHECK_EQ(PARSE(a, val), KOGATANA_EXIT_YES);
+    KT_CHECK_EQ(a.print, 0); /* consumed as the --prompt value, like every option value */
+    KT_CHECK_STR(a.prompt, "--print");
+}
+
+TEST(print_does_not_hide_other_errors_or_help)
+{
+    char *const dup[] = {"kogatana", "confirm", "--print", "One?", "Two?"};
+    char *const help[] = {"kogatana", "confirm", "--print", "--help"};
+    char *const bad[] = {"kogatana", "confirm", "--print", "--default=maybe"};
+    KogatanaArgs a;
+
+    KT_CHECK_EQ(PARSE(a, dup), KOGATANA_EXIT_USAGE);
+    KT_CHECK_EQ(PARSE(a, help), KOGATANA_EXIT_YES);
+    KT_CHECK_EQ(a.command, KOGATANA_CMD_HELP);
+    KT_CHECK_EQ(PARSE(a, bad), KOGATANA_EXIT_USAGE);
+}
+
+TEST(reparse_resets_print)
+{
+    char *const with[] = {"kogatana", "confirm", "--print"};
+    char *const without[] = {"kogatana", "confirm"};
+    KogatanaArgs a;
+
+    KT_CHECK_EQ(PARSE(a, with), KOGATANA_EXIT_YES);
+    KT_CHECK_EQ(a.print, 1);
+    KT_CHECK_EQ(PARSE(a, without), KOGATANA_EXIT_YES);
+    KT_CHECK_EQ(a.print, 0);
+}
+
 int main(int argc, char **argv)
 {
     static const kt_case cases[] = {
@@ -306,6 +404,13 @@ int main(int argc, char **argv)
         KT_CASE(error_text_is_sanitized_and_bounded),
         KT_CASE(reparse_resets_previous_result),
         KT_CASE(invalid_arguments_to_the_parser),
+        KT_CASE(print_is_off_by_default),
+        KT_CASE(print_flag_is_accepted_anywhere),
+        KT_CASE(print_flag_may_be_repeated),
+        KT_CASE(print_takes_no_value_and_has_no_abbreviation),
+        KT_CASE(print_as_text_after_double_dash_or_as_an_option_value),
+        KT_CASE(print_does_not_hide_other_errors_or_help),
+        KT_CASE(reparse_resets_print),
     };
     return kt_main("test_args", cases, sizeof cases / sizeof cases[0], argc, argv);
 }

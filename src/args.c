@@ -96,6 +96,10 @@ static int parse_confirm(int argc, char *const *argv, KogatanaArgs *out)
             out->prompt = NULL;
             return KOGATANA_EXIT_YES;
         }
+        if (strcmp(a, "--print") == 0) {
+            out->print = 1; /* a flag: repeating it is harmless */
+            continue;
+        }
         if (strcmp(a, "-p") == 0 || strcmp(a, "--prompt") == 0 ||
             strcmp(a, "-d") == 0 || strcmp(a, "--default") == 0) {
             if (i + 1 >= argc || argv[i + 1] == NULL) {

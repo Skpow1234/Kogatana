@@ -57,6 +57,9 @@ typedef struct {
     struct termios orig;
     int            reaped;
     int            status;
+    int            out_rd;       /* read end of the stdout pipe (OUT_PIPE), else -1 */
+    int            in_rd;        /* read end of the stdin pipe (IN_PIPE), else -1 */
+    char           out_path[64]; /* the stdout file (OUT_FILE), else "" */
 } Session;
 
 static Session S;
@@ -87,12 +90,25 @@ static void dump_tail(void)
     fputc('\n', stderr);
 }
 
-/* Start `kogatana <args...>` with stdin/stdout on the pty; stderr too unless err_null. */
-static int start_full(int cols, int rows, int color, int err_null, const char *const *args)
+/* What fd 0 / fd 1 of the child are. The pty is ALWAYS its controlling terminal (setsid +
+   TIOCSCTTY); only the standard streams vary, which is the whole point of Kuchi v0.2.0. */
+typedef enum { IN_PTY, IN_NULL, IN_PIPE } InMode;
+typedef enum { OUT_PTY, OUT_PIPE, OUT_FILE, OUT_FULL } OutMode;
+
+#define IN_PIPE_DATA "y\n" /* what a piped stdin holds: it must stay unread */
+
+/* Start `kogatana <args...>`; stderr is the pty unless err_null. */
+static int start_io(int cols, int rows, int color, int err_null, InMode in_mode,
+                    OutMode out_mode, const char *const *args)
 {
     struct winsize ws;
+    int child_in = -1;
+    int child_out = -1;
+    int p[2];
 
     memset(&S, 0, sizeof S);
+    S.out_rd = -1;
+    S.in_rd = -1;
     memset(&ws, 0, sizeof ws);
     ws.ws_col = (unsigned short)cols;
     ws.ws_row = (unsigned short)rows;
@@ -102,6 +118,37 @@ static int start_full(int cols, int rows, int color, int err_null, const char *c
     }
     if (tcgetattr(S.slave, &S.orig) != 0) {
         perror("tcgetattr");
+        return -1;
+    }
+    child_in = S.slave;
+    child_out = S.slave;
+    if (in_mode == IN_NULL) {
+        child_in = open("/dev/null", O_RDONLY);
+    } else if (in_mode == IN_PIPE) {
+        if (pipe(p) != 0 || write(p[1], IN_PIPE_DATA, strlen(IN_PIPE_DATA)) < 0) {
+            perror("pipe");
+            return -1;
+        }
+        close(p[1]); /* the child sees the data, then EOF */
+        child_in = p[0];
+        S.in_rd = p[0]; /* the parent keeps the read end: data the child consumed is gone */
+        fcntl(S.in_rd, F_SETFL, fcntl(S.in_rd, F_GETFL) | O_NONBLOCK);
+    }
+    if (out_mode == OUT_PIPE) {
+        if (pipe(p) != 0) {
+            perror("pipe");
+            return -1;
+        }
+        S.out_rd = p[0];
+        child_out = p[1];
+    } else if (out_mode == OUT_FILE) {
+        snprintf(S.out_path, sizeof S.out_path, "/tmp/kogatana-pty-%d-XXXXXX", (int)getpid());
+        child_out = mkstemp(S.out_path);
+    } else if (out_mode == OUT_FULL) {
+        child_out = open("/dev/full", O_WRONLY);
+    }
+    if (child_in < 0 || child_out < 0) {
+        perror("redirect");
         return -1;
     }
     S.pid = fork();
@@ -116,12 +163,15 @@ static int start_full(int cols, int rows, int color, int err_null, const char *c
         int n = 0;
 
         close(S.master);
+        if (S.out_rd >= 0) {
+            close(S.out_rd);
+        }
         setsid();
         if (ioctl(S.slave, TIOCSCTTY, 0) != 0) {
             _exit(125);
         }
-        dup2(S.slave, 0);
-        dup2(S.slave, 1);
+        dup2(child_in, 0);
+        dup2(child_out, 1);
         if (err_null) {
             int devnull = open("/dev/null", O_WRONLY);
 
@@ -134,6 +184,15 @@ static int start_full(int cols, int rows, int color, int err_null, const char *c
         }
         if (S.slave > 2) {
             close(S.slave);
+        }
+        if (child_in > 2) {
+            close(child_in);
+        }
+        if (child_out > 2) {
+            close(child_out);
+        }
+        if (S.in_rd > 2) {
+            close(S.in_rd);
         }
         sigemptyset(&none);
         sigprocmask(SIG_SETMASK, &none, NULL);
@@ -160,9 +219,19 @@ static int start_full(int cols, int rows, int color, int err_null, const char *c
         execv(g_bin, (char *const *)argv);
         _exit(127);
     }
+    if (in_mode == IN_NULL) {
+        close(child_in);
+    }
+    if (out_mode != OUT_PTY) {
+        close(child_out); /* the pipe's write end / the file: the child owns it now */
+    }
     return 0;
 }
 
+static int start_full(int cols, int rows, int color, int err_null, const char *const *args)
+{
+    return start_io(cols, rows, color, err_null, IN_PTY, OUT_PTY, args);
+}
 static int start(const char *const *args)
 {
     return start_full(80, 24, 0, 0, args);
@@ -277,6 +346,15 @@ static void finish_session(void)
     }
     close(S.master);
     close(S.slave);
+    if (S.out_rd >= 0) {
+        close(S.out_rd);
+    }
+    if (S.in_rd >= 0) {
+        close(S.in_rd);
+    }
+    if (S.out_path[0] != '\0') {
+        unlink(S.out_path);
+    }
 }
 
 static int termios_restored(void)
@@ -573,6 +651,267 @@ static void scenario_utf8_prompt(void)
     answer(a, "\xE7\xA2\xBA\xE8\xAA\x8D\xE3\x81\x97\xE3\x81\xBE\xE3\x81\x99\xE3\x81\x8B? [y/n]", "y", 0);
 }
 
+/* ---- stdin / stdout are NOT the terminal (Kuchi v0.2.0: the prompt uses the controlling tty) ---- */
+
+/* Read what the child wrote to stdout (pipe or file) once it has exited; returns the byte count. */
+static size_t read_stdout(unsigned char *dst, size_t cap)
+{
+    size_t len = 0;
+    int fd = S.out_rd;
+
+    if (S.out_path[0] != '\0') {
+        fd = open(S.out_path, O_RDONLY);
+    }
+    if (fd < 0) {
+        return 0;
+    }
+    while (len < cap) {
+        ssize_t n = read(fd, dst + len, cap - len);
+
+        if (n <= 0) {
+            break; /* EOF: the child is gone and every write end is closed */
+        }
+        len += (size_t)n;
+    }
+    if (fd != S.out_rd) {
+        close(fd);
+    }
+    return len;
+}
+
+/* stdout must hold exactly `want` and no escape sequence (the UI is never on stdout). */
+static void check_stdout(const char *want)
+{
+    unsigned char got[256];
+    size_t n = read_stdout(got, sizeof got);
+
+    CHECK(n == strlen(want) && memcmp(got, want, n) == 0);
+    CHECK(memchr(got, 0x1B, n) == NULL);
+    if (n != strlen(want) || memcmp(got, want, n) != 0) {
+        fprintf(stderr, "  stdout was %zu bytes, expected \"%s\"\n", n, want);
+    }
+}
+
+/* A piped stdin must come back untouched: the keys come from the terminal, not from stdin. */
+static void check_stdin_unread(void)
+{
+    char left[64];
+    ssize_t n = read(S.in_rd, left, sizeof left);
+
+    CHECK(n == (ssize_t)strlen(IN_PIPE_DATA) && memcmp(left, IN_PIPE_DATA, (size_t)n) == 0);
+}
+
+/* Run with the given stdin/stdout, type `keys` on the terminal, check exit code and stdout. */
+static void redirected(InMode in, OutMode out, const char *const *args, const char *frame_text,
+                       const char *keys, int code, const char *want_stdout)
+{
+    if (start_io(80, 24, 0, 0, in, out, args) != 0 || !expect(ALT_ENTER) ||
+        !expect(frame_text)) { /* the prompt is drawn on the terminal, wherever stdout goes */
+        CHECK(0);
+        finish_session();
+        return;
+    }
+    CHECK(termios_is_raw());
+    send_keys(keys);
+    CHECK(expect(ALT_LEAVE));
+    check_exit(code);
+    if (out != OUT_PTY && out != OUT_FULL) {
+        check_stdout(want_stdout);
+    }
+    if (in == IN_PIPE) {
+        check_stdin_unread();
+    }
+    finish_session();
+}
+
+/* `x=$(kogatana confirm "Q?")`: stdout is a pipe, stdin is the terminal. */
+static void scenario_redirect_stdout_pipe_yes(void)
+{
+    static const char *const a[] = {"confirm", "Q?", NULL};
+
+    redirected(IN_PTY, OUT_PIPE, a, "Q? [y/n]", "y", 0, "");
+}
+
+/* `kogatana confirm "Q?" > file < /dev/null`: both redirected. */
+static void scenario_redirect_stdout_file_no(void)
+{
+    static const char *const a[] = {"confirm", "Q?", NULL};
+
+    redirected(IN_NULL, OUT_FILE, a, "Q? [y/n]", "n", 1, "");
+}
+
+static void scenario_redirect_enter_default(void)
+{
+    static const char *const a[] = {"confirm", "--default", "yes", "Q?", NULL};
+
+    redirected(IN_NULL, OUT_PIPE, a, "Q? [Y/n]", "\r", 0, "");
+}
+
+/* `echo y | kogatana confirm`: the piped "y" must NOT answer; the terminal key does. */
+static void scenario_redirect_stdin_pipe_is_not_read(void)
+{
+    static const char *const a[] = {"confirm", "--print", "Q?", NULL};
+
+    redirected(IN_PIPE, OUT_FILE, a, "Q? [y/n]", "n", 1, "no\n");
+}
+
+static void scenario_redirect_esc(void)
+{
+    static const char *const a[] = {"confirm", "--print", "--default", "yes", "Q?", NULL};
+
+    redirected(IN_NULL, OUT_FILE, a, "Q? [Y/n]", "\x1b", 1, "");
+}
+
+static void scenario_redirect_ctrl_c(void)
+{
+    static const char *const a[] = {"confirm", "--print", "Q?", NULL};
+
+    redirected(IN_PIPE, OUT_PIPE, a, "Q? [y/n]", "\x03", 1, "");
+}
+
+static void scenario_redirect_ctrl_d(void)
+{
+    static const char *const a[] = {"confirm", "--print", "Q?", NULL};
+
+    redirected(IN_NULL, OUT_PIPE, a, "Q? [y/n]", "\x04", 1, "");
+}
+
+static void scenario_redirect_other_keys_are_ignored(void)
+{
+    static const char *const a[] = {"confirm", "--print", "Q?", NULL};
+
+    redirected(IN_NULL, OUT_PIPE, a, "Q? [y/n]", "\x1b[A\x1b[Bx\tq\x01Y", 0, "yes\n");
+}
+
+static void scenario_redirect_resize(void)
+{
+    static const char *const a[] = {"confirm", "--print", "Do you really want to delete everything?",
+                                    NULL};
+    struct winsize ws;
+
+    if (start_io(80, 24, 0, 0, IN_NULL, OUT_PIPE, a) != 0 || !expect(ALT_ENTER) ||
+        !expect("Do you really want to delete everything? [y/n]")) {
+        CHECK(0);
+        finish_session();
+        return;
+    }
+    memset(&ws, 0, sizeof ws);
+    ws.ws_col = 24;
+    ws.ws_row = 10;
+    CHECK(ioctl(S.master, TIOCSWINSZ, &ws) == 0);
+    CHECK(expect("Do you really wan\xE2\x80\xA6 [y/n]")); /* redrawn on the terminal, clipped */
+    CHECK(termios_is_raw());
+    send_keys("y");
+    CHECK(expect(ALT_LEAVE));
+    check_exit(0);
+    check_stdout("yes\n");
+    finish_session();
+}
+
+/* Everything redirected at once: stdin, stdout and stderr are not the terminal. */
+static void scenario_redirect_all_three(void)
+{
+    static const char *const a[] = {"confirm", "--print", "Q?", NULL};
+
+    if (start_io(80, 24, 0, 1, IN_NULL, OUT_FILE, a) != 0 || !expect(ALT_ENTER) ||
+        !expect("Q? [y/n]")) {
+        CHECK(0);
+        finish_session();
+        return;
+    }
+    send_keys("y");
+    CHECK(expect(ALT_LEAVE));
+    check_exit(0);
+    check_stdout("yes\n");
+    finish_session();
+}
+
+static void scenario_redirect_sigterm(void)
+{
+    static const char *const a[] = {"confirm", "--print", "Q?", NULL};
+
+    if (start_io(80, 24, 0, 0, IN_PIPE, OUT_FILE, a) != 0 || !expect(ALT_ENTER) ||
+        !expect("Q? [y/n]")) {
+        CHECK(0);
+        finish_session();
+        return;
+    }
+    kill(S.pid, SIGTERM);
+    CHECK(wait_exit());
+    CHECK(WIFSIGNALED(S.status) && WTERMSIG(S.status) == SIGTERM);
+    CHECK(termios_restored()); /* Kuchi restores the controlling terminal it opened */
+    CHECK(output_contains(ALT_LEAVE));
+    check_stdout(""); /* killed before answering: nothing printed */
+    finish_session();
+}
+
+/* --print: `x=$(kogatana confirm --print "Q?")` yields the answer. */
+static void scenario_print_yes_pipe(void)
+{
+    static const char *const a[] = {"confirm", "--print", "Q?", NULL};
+
+    redirected(IN_PTY, OUT_PIPE, a, "Q? [y/n]", "y", 0, "yes\n");
+}
+
+static void scenario_print_no_file(void)
+{
+    static const char *const a[] = {"confirm", "Q?", "--print", NULL};
+
+    redirected(IN_NULL, OUT_FILE, a, "Q? [y/n]", "n", 1, "no\n");
+}
+
+static void scenario_print_enter_default(void)
+{
+    static const char *const yes[] = {"confirm", "--print", "-d", "yes", "Q?", NULL};
+    static const char *const no[] = {"confirm", "--print", "-d", "no", "Q?", NULL};
+
+    redirected(IN_NULL, OUT_PIPE, yes, "Q? [Y/n]", "\r", 0, "yes\n");
+    redirected(IN_NULL, OUT_PIPE, no, "Q? [y/N]", "\r", 1, "no\n");
+}
+
+/* With a terminal as stdout, --print writes after the alt screen is left, on the normal screen. */
+static void scenario_print_on_the_terminal(void)
+{
+    static const char *const a[] = {"confirm", "--print", "Q?", NULL};
+
+    if (start_io(80, 24, 0, 0, IN_PTY, OUT_PTY, a) != 0 || !expect(ALT_ENTER) ||
+        !expect("Q? [y/n]")) {
+        CHECK(0);
+        finish_session();
+        return;
+    }
+    send_keys("y");
+    CHECK(expect(ALT_LEAVE));
+    CHECK(expect("yes\r\n")); /* cooked mode again: the newline is translated */
+    check_exit(0);
+    finish_session();
+}
+
+/* The answer cannot be written (stdout is /dev/full): never claim success. */
+static void scenario_print_stdout_not_writable(void)
+{
+    static const char *const a[] = {"confirm", "--print", "Q?", NULL};
+
+    if (start_io(80, 24, 0, 0, IN_PTY, OUT_FULL, a) != 0 || !expect(ALT_ENTER) ||
+        !expect("Q? [y/n]")) {
+        CHECK(0);
+        finish_session();
+        return;
+    }
+    send_keys("y");
+    CHECK(expect(ALT_LEAVE));
+    CHECK(expect("kogatana: cannot write to stdout")); /* on stderr = the terminal, after restore */
+    check_exit(4);
+    finish_session();
+}
+
+/* Without --print nothing is written, so a full stdout does not matter. */
+static void scenario_stdout_not_writable_without_print(void)
+{
+    static const char *const a[] = {"confirm", "Q?", NULL};
+
+    redirected(IN_PTY, OUT_FULL, a, "Q? [y/n]", "y", 0, "");
+}
 /* ---- scenarios without a terminal on one or both ends ---- */
 
 typedef enum { K_NULL, K_PIPE, K_PTY } Kind;
@@ -583,6 +922,7 @@ typedef struct {
     char err[4096];
     struct termios before, after;
     int have_term;
+    ssize_t pty_bytes; /* bytes the child wrote to the pty (it must be none when refused) */
 } Captured;
 
 static void drain(int fd, char *dst, size_t cap)
@@ -603,7 +943,9 @@ static void drain(int fd, char *dst, size_t cap)
     dst[len] = '\0';
 }
 
-/* Run kogatana with stdin/stdout of the given kinds; stderr is always a pipe. */
+/* Run kogatana with stdin/stdout of the given kinds; stderr is always a pipe. The child is a
+   session leader WITHOUT a controlling terminal (setsid, no TIOCSCTTY), like a daemon, a
+   `setsid` job or most CI runners: Kuchi cannot open /dev/tty, whatever fds 0/1 are. */
 static int run_captured(const char *const *args, Kind in_kind, Kind out_kind, Captured *c)
 {
     int in_pipe[2] = {-1, -1};
@@ -637,6 +979,7 @@ static int run_captured(const char *const *args, Kind in_kind, Kind out_kind, Ca
         int n = 0;
         int devnull = open("/dev/null", O_RDWR);
 
+        setsid();
         dup2(in_kind == K_NULL ? devnull : in_kind == K_PIPE ? in_pipe[0] : pty_slave, 0);
         dup2(out_kind == K_NULL ? devnull : out_kind == K_PIPE ? out_pipe[1] : pty_slave, 1);
         dup2(err_pipe[1], 2);
@@ -673,6 +1016,15 @@ static int run_captured(const char *const *args, Kind in_kind, Kind out_kind, Ca
     drain(err_pipe[0], c->err, sizeof c->err);
     close(err_pipe[0]);
     waitpid(pid, &c->status, 0);
+    if (pty_master >= 0) {
+        char junk[64];
+
+        fcntl(pty_master, F_SETFL, fcntl(pty_master, F_GETFL) | O_NONBLOCK);
+        c->pty_bytes = read(pty_master, junk, sizeof junk);
+        if (c->pty_bytes < 0) {
+            c->pty_bytes = 0; /* EAGAIN: nothing there */
+        }
+    }
     if (pty_slave >= 0) {
         struct termios now;
 
@@ -691,16 +1043,19 @@ static int same_termios(const struct termios *a, const struct termios *b)
            a->c_lflag == b->c_lflag && memcmp(a->c_cc, b->c_cc, sizeof a->c_cc) == 0;
 }
 
+/* Refused for lack of a controlling terminal: exit 3, one clear message, nothing drawn. */
 static void check_refused(const Captured *c)
 {
     CHECK(WIFEXITED(c->status) && WEXITSTATUS(c->status) == 3);
-    CHECK(strstr(c->err, "kogatana: confirm needs a terminal on both stdin and stdout") != NULL);
+    CHECK(strstr(c->err, "kogatana: no controlling terminal") != NULL);
+    CHECK(strstr(c->err, "needs a terminal on both") == NULL); /* the v0.1.x message is gone */
     CHECK(strchr(c->out, '\x1b') == NULL);
     CHECK(c->out[0] == '\0'); /* nothing on stdout */
-    CHECK(strchr(c->err, '\x1b') == NULL); /* no escape sequences written to a non-tty */
+    CHECK(strchr(c->err, '\x1b') == NULL); /* no escape sequences written anywhere */
+    CHECK(c->pty_bytes == 0);              /* ... in particular not to a pty on fd 0/1 */
 }
 
-static void scenario_not_a_tty_all(void)
+static void scenario_no_ctty_all(void)
 {
     static const char *const a[] = {"confirm", "Q?", NULL};
     Captured c;
@@ -709,29 +1064,48 @@ static void scenario_not_a_tty_all(void)
     check_refused(&c);
 }
 
-static void scenario_not_a_tty_stdout_pipe(void)
+static void scenario_no_ctty_stdin_tty_stdout_pipe(void)
 {
     static const char *const a[] = {"confirm", "Q?", NULL};
     Captured c;
 
-    /* stdin IS a terminal, stdout is a pipe: `x=$(kogatana confirm ...)` */
+    /* `x=$(kogatana confirm ...)` from a daemon: stdin IS a terminal, but it is not the
+       controlling one, so it is not used (fds 0/1/2 are ignored) */
     CHECK(run_captured(a, K_PTY, K_PIPE, &c) == 0);
     check_refused(&c);
     CHECK(c.have_term && same_termios(&c.before, &c.after)); /* the tty was never touched */
 }
 
-static void scenario_not_a_tty_stdin_pipe(void)
+static void scenario_no_ctty_stdin_pipe_stdout_tty(void)
 {
     static const char *const a[] = {"confirm", "Q?", NULL};
     Captured c;
 
-    /* stdout IS a terminal, stdin is a pipe: `echo y | kogatana confirm ...` */
     CHECK(run_captured(a, K_PIPE, K_PTY, &c) == 0);
-    CHECK(WIFEXITED(c.status) && WEXITSTATUS(c.status) == 3);
-    CHECK(strstr(c.err, "needs a terminal on both stdin and stdout") != NULL);
+    check_refused(&c);
     CHECK(c.have_term && same_termios(&c.before, &c.after));
 }
 
+static void scenario_no_ctty_stdio_are_terminals(void)
+{
+    static const char *const a[] = {"confirm", "Q?", NULL};
+    Captured c;
+
+    /* Even with a terminal on BOTH stdin and stdout (what v0.1.x required) there is nothing to
+       ask on without a controlling terminal: exit 3, and that terminal is left alone. */
+    CHECK(run_captured(a, K_PTY, K_PTY, &c) == 0);
+    check_refused(&c);
+    CHECK(c.have_term && same_termios(&c.before, &c.after));
+}
+
+static void scenario_no_ctty_print(void)
+{
+    static const char *const a[] = {"confirm", "--print", "Q?", NULL};
+    Captured c;
+
+    CHECK(run_captured(a, K_NULL, K_PIPE, &c) == 0);
+    check_refused(&c); /* --print prints nothing when there was no answer */
+}
 static void scenario_usage_error(void)
 {
     static const char *const a[] = {"confirm", "--bogus", NULL};
@@ -790,9 +1164,28 @@ int main(int argc, char **argv)
         {"color16_frame", scenario_color16_frame},
         {"hostile_prompt", scenario_hostile_prompt},
         {"utf8_prompt", scenario_utf8_prompt},
-        {"not_a_tty_all", scenario_not_a_tty_all},
-        {"not_a_tty_stdout_pipe", scenario_not_a_tty_stdout_pipe},
-        {"not_a_tty_stdin_pipe", scenario_not_a_tty_stdin_pipe},
+        {"no_ctty_all", scenario_no_ctty_all},
+        {"no_ctty_stdin_tty_stdout_pipe", scenario_no_ctty_stdin_tty_stdout_pipe},
+        {"no_ctty_stdin_pipe_stdout_tty", scenario_no_ctty_stdin_pipe_stdout_tty},
+        {"no_ctty_stdio_are_terminals", scenario_no_ctty_stdio_are_terminals},
+        {"no_ctty_print", scenario_no_ctty_print},
+        {"redirect_stdout_pipe_yes", scenario_redirect_stdout_pipe_yes},
+        {"redirect_stdout_file_no", scenario_redirect_stdout_file_no},
+        {"redirect_enter_default", scenario_redirect_enter_default},
+        {"redirect_stdin_pipe_is_not_read", scenario_redirect_stdin_pipe_is_not_read},
+        {"redirect_esc", scenario_redirect_esc},
+        {"redirect_ctrl_c", scenario_redirect_ctrl_c},
+        {"redirect_ctrl_d", scenario_redirect_ctrl_d},
+        {"redirect_other_keys_are_ignored", scenario_redirect_other_keys_are_ignored},
+        {"redirect_resize", scenario_redirect_resize},
+        {"redirect_all_three", scenario_redirect_all_three},
+        {"redirect_sigterm", scenario_redirect_sigterm},
+        {"print_yes_pipe", scenario_print_yes_pipe},
+        {"print_no_file", scenario_print_no_file},
+        {"print_enter_default", scenario_print_enter_default},
+        {"print_on_the_terminal", scenario_print_on_the_terminal},
+        {"print_stdout_not_writable", scenario_print_stdout_not_writable},
+        {"stdout_not_writable_without_print", scenario_stdout_not_writable_without_print},
         {"usage_error", scenario_usage_error},
         {"help", scenario_help},
         {"version", scenario_version},

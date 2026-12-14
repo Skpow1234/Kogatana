@@ -26,6 +26,13 @@ Layout and CLI sketch: [architecture.md](architecture.md). The M0 command is spe
   v0.2.0 adopted; see `CHANGELOG.md`). A patch release may still change the exact bytes of the
   frame in ways that are not part of the contract (for example which of two nearby palette
   entries the accent degrades to); such a change is named in the changelog.
+- **Feature additions without a milestone:** a small, additive feature that is not one of the
+  milestone deliverables is also released as a patch bump, and the milestone tags stay reserved
+  (M1 `choose` / `input` remains v0.2.0). v0.1.2 is the first one: Kuchi v0.2.0 adopted, so
+  `confirm` now works when stdin/stdout are not terminals, plus the opt-in `--print` flag. It
+  is the one patch release that changes observable behaviour: the exit-3 cases for a piped
+  stdin/stdout are gone (they now work), and exit 3 now means "no controlling terminal". Both
+  are called out in `CHANGELOG.md`; nothing that worked in v0.1.1 stops working.
 - **v1.0.0:** success metrics in [milestones.md](milestones.md#success-metrics) are met and
   the contract is declared stable.
 - **Version macros:** `KOGATANA_VERSION_MAJOR`, `KOGATANA_VERSION_MINOR`,
@@ -46,9 +53,9 @@ Layout and CLI sketch: [architecture.md](architecture.md). The M0 command is spe
 
 | API group | Status | Notes |
 |-----------|--------|-------|
-| CLI: `confirm` and its flags (`--prompt`, `--default`, `--help`) and `--help` / `--version` | `experimental` | Implemented in M0 (v0.1.0; v0.1.1 only swapped the clipping/colour code for Irodori v0.2.0, no CLI change). Intent is `stable`; called `experimental` until v1.0.0 |
+| CLI: `confirm` and its flags (`--prompt`, `--default`, `--print`, `--help`) and `--help` / `--version` | `experimental` | Implemented in M0 (v0.1.0; v0.1.1 only swapped the clipping/colour code for Irodori v0.2.0, no CLI change; v0.1.2 added `--print` and the controlling-terminal behaviour). Intent is `stable`; called `experimental` until v1.0.0 |
 | CLI: `choose`, `input`, `style` | `experimental` | Not implemented yet (M1/M3); they fail with exit 2 and "not implemented yet" |
-| CLI: stdout/stderr contract (stdout = machine result only, stderr = errors) | `experimental` | **stable-intent**: intended to be frozen early; `docs/stdout-contract.md` is planned. See the [`confirm` caveat](#where-the-ui-is-drawn) about where the UI goes |
+| CLI: stdout/stderr contract (stdout = machine result only, stderr = errors) | `experimental` | **stable-intent**: intended to be frozen early; `docs/stdout-contract.md` is planned. See [where the UI is drawn](#where-the-ui-is-drawn): the UI is on the controlling terminal, never on stdout |
 | CLI: exit codes (0 yes, 1 no/cancel, 2 usage, 3 no terminal, 4 terminal error) | `experimental` | **stable-intent**: intended to be frozen early |
 | `kogatana style` | `experimental` | Optional subcommand (M3) |
 | `kogatana/kogatana.h` (shared parsing, version macros) | `internal` | Not a supported API unless docs say otherwise |
@@ -58,8 +65,10 @@ Layout and CLI sketch: [architecture.md](architecture.md). The M0 command is spe
 
 ## CLI: `confirm` (M0)
 
+`--print` and the controlling-terminal behaviour were added in v0.1.2 (the rest is M0).
+
 ```text
-kogatana confirm [options] [--] [PROMPT]
+kogatana confirm [options] [--] [PROMPT]    # options: -p/--prompt, -d/--default, --print, -h/--help
 kogatana --help | -h
 kogatana --version | -V
 kogatana confirm --help | -h
@@ -69,6 +78,7 @@ kogatana confirm --help | -h
 |--------|---------|
 | `PROMPT` or `-p TEXT`, `--prompt TEXT`, `--prompt=TEXT` | The question. Exactly one of the two forms, at most once; default `Are you sure?`. At most 1024 bytes; may be empty. `--` ends option parsing, so a prompt may start with `-`. |
 | `-d yes\|no\|none`, `--default yes\|no\|none`, `--default=...` | What Enter answers (`none` is the default: Enter is ignored and the user must press `y` or `n`). Values are case-sensitive. At most once. |
+| `--print` | (v0.1.2) Also write the answer to stdout: `yes` or `no` plus a newline, after the terminal is restored; nothing on cancel or on any error. A flag with no value (`--print=...` is a usage error), no short form, may be repeated (harmless), accepted anywhere among the options. |
 | `-h`, `--help` | Print the help on stdout, exit 0. |
 | `-V`, `--version` (top level only) | Print `kogatana <major>.<minor>.<patch>` on stdout, exit 0. |
 
@@ -97,8 +107,8 @@ the process then dies by that signal (so the shell sees status 130/143).
 | `0` | yes | `y`/`Y`, or Enter with `--default yes`; also `--help` / `--version` |
 | `1` | no / cancel | `n`/`N`, Enter with `--default no`, Esc, Ctrl+C, Ctrl+D |
 | `2` | usage | bad command line (unknown option or command, missing/duplicate value, prompt too long, a not-yet-implemented command); nothing touches the terminal |
-| `3` | no terminal | Kuchi refused to open: **stdin and stdout must both be a terminal** (see below) |
-| `4` | terminal error | any other Kuchi failure: cannot open the terminal, alt screen, draw, or read the keyboard (including input closed / hangup) |
+| `3` | no terminal | Kuchi returned `KUCHI_ERR_NO_TTY`: there is **no controlling terminal** (a daemon, `setsid`, most CI runners, a container without `-t`); stderr says `kogatana: no controlling terminal ...`; nothing is drawn or changed. What stdin/stdout are does not matter (v0.1.x exited 3 for a piped stdin/stdout; that case now works) |
+| `4` | terminal error | any other Kuchi failure: cannot open the terminal, alt screen, draw, or read the keyboard (including input closed / hangup); also, since v0.1.2, `--print` (or `--help` / `--version`) text that could not be written to stdout (`kogatana: cannot write to stdout`) |
 
 Cancel is deliberately the same as no (`1`): a script written as `if kogatana confirm ...; then`
 treats everything but a clear yes as no, and `set -e` stops on both. A script that must tell
@@ -108,42 +118,56 @@ is never reported as yes or no.
 
 ### Streams and the terminal
 
-- **stdout:** nothing, ever, except `--help` / `--version` text (the result of `confirm` is the
-  exit code). So `x=$(kogatana confirm ...)` captures an empty string; use `$?`.
+- **stdout:** by default nothing, ever, except `--help` / `--version` text: the result of
+  `confirm` is the exit code, so `x=$(kogatana confirm ...)` captures an empty string; use `$?`.
+  With `--print` (v0.1.2) exactly `yes\n` or `no\n` is written, only for a yes/no answer (also
+  when Enter took the default), after the terminal is restored; nothing on cancel (Esc, Ctrl+C,
+  Ctrl+D) and nothing on any error, so `x=$(kogatana confirm --print "Sure?")` yields `yes`,
+  `no` or an empty string, together with the exit code. No escape sequence or UI byte ever
+  reaches stdout. If stdout cannot be written (closed pipe, full disk) the exit code is `4` and
+  stderr says so, rather than reporting an answer the script never got.
+- **stdin:** never read. The keys come from the terminal, so `echo y | kogatana confirm`
+  does not answer `y`: it asks on the terminal and the piped bytes stay unread (tested). A
+  `--plain` mode that does read the answer from stdin is a possible M2 item, not decided.
 - **stderr:** error messages only (`kogatana: <message>`), written after the terminal has been
   restored. Redirecting stderr (`2>/dev/null`) is fine.
-- **UI:** drawn through Kuchi on the **alternate screen** (`kuchi_enter_alt`), as one line:
+- **UI:** drawn through Kuchi on the **alternate screen** (`kuchi_enter_alt`) of the
+  controlling terminal, as one line:
   the prompt in bold, then `[y/n]` (`[Y/n]` / `[y/N]` with a default; the default letter is
   bold). It leaves no trace on the normal screen. Colours follow Kuchi's capability level
   (`NO_COLOR` gives plain text); the accent is one truecolor value (`#56B6C2`) that Irodori
   degrades to the level (256: xterm index 73, 16: cyan). The prompt is cut by display width with
   `irodori_truncate` (a wide character or a base with its combining marks is never split),
   ending in `…` (U+2026) when cut; a resize redraws.
-- **Restore:** `kuchi_close` runs on every path after a successful `kuchi_open` (answer,
+- **Restore:** `kuchi_close` runs on every path after a successful `kuchi_open_ex` (answer,
   cancel, resize, input closed, draw error); fatal signals are covered by Kuchi's handlers, and
-  `atexit` is the last net.
+  `atexit` is the last net. Error messages and the `--print` answer are written only after
+  `kuchi_close`, so they land on the normal screen.
 
 ### Where the UI is drawn
 
-Kuchi v0.1.0 is hard-wired to file descriptors 0 and 1: `kuchi_open` fails with
-`KUCHI_ERR_NOT_TTY` unless **both** stdin and stdout are terminals, `kuchi_poll` reads fd 0 and
-`kuchi_present` writes fd 1. There is no option to use `/dev/tty` or stderr. Consequences for
-`confirm` in M0 (verified in the pty tests):
+Since v0.1.2 (Kuchi v0.2.0) `confirm` opens the **controlling terminal** with
+`kuchi_open_ex(&term, &opts)` and `opts.flags = KUCHI_OPEN_CONTROLLING_TTY` (`/dev/tty` on POSIX,
+`CONIN$` / `CONOUT$` on Windows) and uses that one handle for the keys and for the UI. File
+descriptors 0, 1 and 2 are not read, written or even tested, whatever they are. There is no
+fallback to `kuchi_open` (stdin/stdout): a failed open is final.
 
 | Situation | Behaviour |
 |-----------|-----------|
-| stdin and stdout are terminals (`kogatana confirm "Sure?"`, `if kogatana confirm ...; then`, `kogatana confirm 2>/dev/null`) | works |
-| stdout is a pipe or file (`x=$(kogatana confirm ...)`, `kogatana confirm \| tee`, `> file`) | exit **3**, message on stderr, nothing drawn, terminal untouched |
-| stdin is a pipe or file (`echo y \| kogatana confirm`, `< /dev/null`, CI) | exit **3**, same |
+| stdin and stdout are terminals (`kogatana confirm "Sure?"`, `if kogatana confirm ...; then`, `2>/dev/null`) | works (as in v0.1.x) |
+| stdout is a pipe or file (`x=$(kogatana confirm --print ...)`, `kogatana confirm \| tee`, `> file`) | works; stdout holds only what `--print` asks for (empty by default) |
+| stdin is a pipe or file (`echo y \| kogatana confirm`, `< /dev/null`) | works; stdin is not read |
+| all three redirected, but the process has a controlling terminal | works |
+| no controlling terminal (`setsid`, daemon, container without `-t`, most CI), whatever 0/1/2 are, even terminals | exit **3**, `kogatana: no controlling terminal ...` on stderr, nothing drawn or changed |
 
-The behaviour is deliberately "fail cleanly with a distinct code" rather than a workaround.
-POSIX could be made to work by re-opening `/dev/tty` onto fds 0/1 before `kuchi_open`, but that
-is a hack around Kuchi, has no Windows equivalent inside Kuchi's API, and the proper fix (Kuchi
-taking explicit input/output handles or defaulting the UI to the controlling terminal) is a Kuchi
-change: see Open items. The non-tty policy (`--plain`, a defined behaviour for pipes) is M2.
+Tested on Linux (pty tests: a pty as controlling terminal, stdin from `/dev/null` or a pipe,
+stdout to a pipe, a file or `/dev/full`, y/n/Enter/Esc/Ctrl+C/Ctrl+D, resize, SIGTERM; and a
+`setsid` child with no controlling terminal, with terminals or pipes on 0/1). **Not** verified:
+the Windows `CONIN$` / `CONOUT$` path (Kuchi's own docs say it is compile-checked only), real
+terminal emulators, background jobs (`SIGTTOU` stops a background `confirm` that touches
+`/dev/tty`; Kuchi open item 8). The `--plain` policy for non-terminal runs is M2.
 
 ---
-
 ## Conventions
 
 - **Symbol prefix:** `kogatana_` for any symbol in the optional shared header; commands
@@ -153,7 +177,7 @@ change: see Open items. The non-tty policy (`--plain`, a defined behaviour for p
 - **Error handling:** exit codes `0` (success/yes), `1` (no/cancel/soft failure),
   `2+` (usage/hard errors; the exact values are listed under [Exit codes](#exit-codes)).
   Error messages go to stderr, always after the terminal has been restored; stdout carries
-  only the result (`confirm` has none: its result is the exit code).
+  only the result (`confirm` has none unless `--print` is given: its result is the exit code).
 - **Prompt text is data:** text taken from argv is never used as a format string, and
   control characters (ESC, C0, DEL, C1) and invalid UTF-8 are neutralised before anything is
   printed or drawn, so a prompt cannot inject terminal escape sequences.
@@ -170,7 +194,7 @@ Works with (mirrors [relations.md#requires](relations.md#requires)):
 
 | Dependency | Kind | Min version |
 |------------|------|-------------|
-| Kuchi | hard | v0.1.0 (M0) |
+| Kuchi | hard | v0.2.0 (`kuchi_open_ex`, `KUCHI_OPEN_CONTROLLING_TTY`, `KUCHI_ERR_NO_TTY`; M0 itself needed v0.1.0) |
 | Irodori | hard | v0.2.0 (truncate, degrade) |
 | Chakai | optional | v0.2.0 |
 | Toi | optional | v0.2.0 (M1) |
@@ -184,16 +208,32 @@ Per-release notes: see `CHANGELOG.md`.
 
 Contract-level things NOT yet decided (resolved ones stay listed, marked **Resolved**):
 
-- **Needs Kuchi change: UI on `/dev/tty` or stderr.** Kuchi v0.1.0 only opens a terminal when
-  fd 0 and fd 1 are both ttys and draws on fd 1 (see [Where the UI is drawn](#where-the-ui-is-drawn)),
-  so `confirm` cannot work with a piped stdout (`$(...)`, `| tee`) or a piped stdin. Needs
-  upstream support for explicit handles or the controlling terminal (`/dev/tty`, `CONIN$`/`CONOUT$`)
-  before the stdout contract can hold for every script shape. Until then: exit 3.
-- **`docs/stdout-contract.md`:** planned, not yet written; exact frozen wording and when it freezes.
-- **Non-tty policy (M2):** explicit `--plain` vs fail on non-tty. **Resolved for M0:** fail, exit
-  code 3, message on stderr, terminal untouched. M2 may add `--plain` (e.g. read `y`/`n` from stdin).
+- **UI on the controlling terminal (formerly "needs Kuchi change"):** **Resolved in v0.1.2.**
+  Kuchi v0.2.0 added `kuchi_open_ex` with `KUCHI_OPEN_CONTROLLING_TTY`; `confirm` uses it, so a piped
+  or redirected stdin/stdout no longer matters (see [Where the UI is drawn](#where-the-ui-is-drawn)).
+  Decisions: exit codes unchanged; `KUCHI_ERR_NO_TTY` -> exit 3 with `kogatana: no controlling
+  terminal ...` (the old "stdin/stdout not a tty" exit 3 case is gone); default stdout stays
+  empty; opt-in `--print` writes `yes` / `no` (nothing on cancel); piped stdin is not read; no
+  fallback to the stdin/stdout open. Still open from this: the Windows path is unverified (see
+  below), and a background job that opens `/dev/tty` is stopped by `SIGTTOU` (Kuchi open item 8).
+- **`--print` details:** **Resolved in v0.1.2:** long form only (no short option), repeatable,
+  no value form (`--print=...` is a usage error). The words are fixed `yes` / `no`
+  (not localisable). Open: whether `--print` should also exist with a distinct word for cancel
+  (today cancel prints nothing and exits 1, so a script cannot tell "no" from "cancelled" except
+  by the empty string; `$(...)` captures it) and whether a later `--out FILE` replaces it.
+- **Windows runtime of the controlling-terminal path:** open. Kuchi compile-checks
+  `CONIN$` / `CONOUT$` only; Kogatana's Windows CI job is configured but has never run, and no
+  native Windows run of v0.1.2 exists. Needs a run on Windows Terminal and conhost with
+  redirected stdin/stdout.
+- **`--help` / `--version` write failure:** since v0.1.2 `main` returns 4 if stdout cannot be
+  written, also for `--help` and `--version` (they returned 0 before). Considered a bug fix, not
+  a contract change; listed here for honesty.- **`docs/stdout-contract.md`:** planned, not yet written; exact frozen wording and when it freezes.
+- **Non-tty policy (M2):** explicit `--plain` vs fail without a terminal. **Resolved for M0, narrowed in
+  v0.1.2:** fail with exit code 3 only when there is no controlling terminal (message on stderr,
+  nothing touched); a piped stdin/stdout is not "non-tty" for `confirm` any more. M2 may add `--plain`
+  (e.g. read `y`/`n` from stdin when there is no terminal at all); not decided.
 - **Flag spelling:** `confirm` is **Resolved for M0** (`--prompt`/`-p`, `--default`/`-d`, positional
-  prompt, `--help`/`-h`). Still open: `--item`, `--placeholder`, `--out`, `--plain`, style flags.
+  prompt, `--help`/`-h`; `--print` since v0.1.2). Still open: `--item`, `--placeholder`, `--out`, `--plain`, style flags.
 - **Version flag:** **Resolved for M0:** `kogatana --version` / `-V` prints `kogatana X.Y.Z` on stdout.
 - **Cancel vs no:** **Resolved for M0:** Esc, Ctrl+C and Ctrl+D exit 1, like no. Open: whether
   scripts need a distinct cancel code (for example 130) in a later milestone; changing it would be
