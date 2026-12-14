@@ -3,11 +3,11 @@
 **小刀** — *small knife*  
 Scriptable CLI helpers for the Chakai Stack. C17 programs + thin libraries.
 
-Requires: Kuchi >= v0.1.0, Irodori >= v0.1.0 (optional targets: Chakai >= v0.2.0, Toi >= v0.2.0). See [docs/relations.md](docs/relations.md#requires).
+Requires: Kuchi >= v0.1.0, Irodori >= v0.2.0 (optional targets: Chakai >= v0.2.0, Toi >= v0.2.0). See [docs/relations.md](docs/relations.md#requires).
 
 ## Status
 
-M0 (`confirm`, target tag v0.1.0) is implemented; `choose`, `input` and `style` come later
+M0 (`confirm`, tag v0.1.0; v0.1.1 adopts Irodori v0.2.0 for prompt truncation and colour degrade, no CLI change) is implemented; `choose`, `input` and `style` come later
 (see [docs/milestones.md](docs/milestones.md)).
 
 ```text

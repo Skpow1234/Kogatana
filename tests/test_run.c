@@ -20,7 +20,7 @@ TEST(version_flag_prints_one_line_on_stdout)
     KtCapture c;
 
     KT_CHECK_EQ(RUN(&c, v), 0);
-    KT_CHECK_STR(c.out, "kogatana 0.1.0\n");
+    KT_CHECK_STR(c.out, "kogatana " KOGATANA_VERSION_STRING "\n");
     KT_CHECK_STR(c.err, "");
     KT_CHECK_EQ(kuchi_fake.open_calls, 0); /* no terminal needed */
 }
@@ -45,9 +45,9 @@ TEST(version_macros_match_the_build)
 
 TEST(upstream_headers_are_at_least_the_required_versions)
 {
-    /* docs/relations.md: Kuchi >= v0.1.0, Irodori >= v0.1.0 */
+    /* docs/relations.md: Kuchi >= v0.1.0, Irodori >= v0.2.0 (truncate, degrade) */
     KT_CHECK(KUCHI_VERSION_MAJOR > 0 || KUCHI_VERSION_MINOR >= 1);
-    KT_CHECK(IRODORI_VERSION_MAJOR > 0 || IRODORI_VERSION_MINOR >= 1);
+    KT_CHECK(IRODORI_VERSION_MAJOR > 0 || IRODORI_VERSION_MINOR >= 2);
 }
 
 TEST(help_goes_to_stdout_and_exits_0)

@@ -9,11 +9,11 @@ Kogatana/
     main.c                      entry point: stdio sinks -> kogatana_run()
     run.c                       dispatcher, help/version text, usage-error reporting
     args.c                      command-line parsing (pure)
-    text.c                      sanitize untrusted text, Kuchi -> Irodori color level
+    text.c                      sanitize untrusted text (before any cut), Kuchi -> Irodori color level
     confirm.c                   confirm core (pure): key -> decision state machine, view, exit codes
     cmd_confirm.c               confirm runtime: the only code that talks to Kuchi
     (cmd_choose.c, cmd_input.c, cmd_style.c   planned: M1 / M3)
-  cmake/Dependencies.cmake      FetchContent pins: KUCHI_TAG, IRODORI_TAG (v0.1.0)
+  cmake/Dependencies.cmake      FetchContent pins: KUCHI_TAG, IRODORI_TAG (Kuchi v0.1.0, Irodori v0.2.0)
   tests/
     kogatana_test.h             tiny test helper (each TEST() is its own CTest case)
     fakes/kuchi_fake.{c,h}      scripted keys in, captured frames out, call counters
@@ -37,6 +37,7 @@ argv ──► args.c ──► KogatanaArgs ──► cmd_confirm.c ──► K
                                           │  ▲
               KuchiEvent ─► confirm.c: kogatana_confirm_update()   (state machine)
               state/size/level ─► confirm.c: kogatana_confirm_view() ─► frame string (Irodori)
+                         (sanitize -> irodori_truncate -> irodori_render, which degrades colours)
 ```
 
 Everything left of `cmd_confirm.c` and the two `confirm.c` functions is pure and unit-tested
@@ -68,7 +69,10 @@ kogatana style   --bold --fg 39 "hello"
 Document this in `docs/stdout-contract.md` (planned) and do not break it lightly. Contract status: see [contract.md](contract.md).
 
 Kogatana maps Kuchi's color capability level to Irodori's own color level enum
-(Irodori does not depend on Kuchi).
+(Irodori does not depend on Kuchi). The view pipeline is: sanitize the prompt (`text.c`: controls,
+C1 and invalid UTF-8 become one column each), cut it with `irodori_truncate` to the room left by
+the `[y/n]` hint, then render every segment with `irodori_render`, which degrades the styles to
+the capability level. The accent is a single truecolor value; there is no per-level colour code.
 
 ---
 

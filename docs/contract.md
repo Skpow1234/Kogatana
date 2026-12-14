@@ -20,6 +20,12 @@ Layout and CLI sketch: [architecture.md](architecture.md). The M0 command is spe
 - **0.x policy:** all releases are 0.x until v1.0.0; a minor bump MAY break the CLI or
   the optional header.
 - **Tag scheme:** M0 -> v0.1.0, M1 -> v0.2.0, M2 -> v0.3.0, M3 -> v0.4.0.
+- **Patch releases (0.x.y):** a release that changes **no** CLI behaviour (flags, key map, exit
+  codes, stdout/stderr contract) is a patch bump of the current minor, not the next milestone
+  tag: a dependency bump, an internal refactor or a fix. v0.1.1 is the first one (Irodori
+  v0.2.0 adopted; see `CHANGELOG.md`). A patch release may still change the exact bytes of the
+  frame in ways that are not part of the contract (for example which of two nearby palette
+  entries the accent degrades to); such a change is named in the changelog.
 - **v1.0.0:** success metrics in [milestones.md](milestones.md#success-metrics) are met and
   the contract is declared stable.
 - **Version macros:** `KOGATANA_VERSION_MAJOR`, `KOGATANA_VERSION_MINOR`,
@@ -40,7 +46,7 @@ Layout and CLI sketch: [architecture.md](architecture.md). The M0 command is spe
 
 | API group | Status | Notes |
 |-----------|--------|-------|
-| CLI: `confirm` and its flags (`--prompt`, `--default`, `--help`) and `--help` / `--version` | `experimental` | Implemented in M0 (v0.1.0). Intent is `stable`; called `experimental` until v1.0.0 |
+| CLI: `confirm` and its flags (`--prompt`, `--default`, `--help`) and `--help` / `--version` | `experimental` | Implemented in M0 (v0.1.0; v0.1.1 only swapped the clipping/colour code for Irodori v0.2.0, no CLI change). Intent is `stable`; called `experimental` until v1.0.0 |
 | CLI: `choose`, `input`, `style` | `experimental` | Not implemented yet (M1/M3); they fail with exit 2 and "not implemented yet" |
 | CLI: stdout/stderr contract (stdout = machine result only, stderr = errors) | `experimental` | **stable-intent**: intended to be frozen early; `docs/stdout-contract.md` is planned. See the [`confirm` caveat](#where-the-ui-is-drawn) about where the UI goes |
 | CLI: exit codes (0 yes, 1 no/cancel, 2 usage, 3 no terminal, 4 terminal error) | `experimental` | **stable-intent**: intended to be frozen early |
@@ -64,7 +70,7 @@ kogatana confirm --help | -h
 | `PROMPT` or `-p TEXT`, `--prompt TEXT`, `--prompt=TEXT` | The question. Exactly one of the two forms, at most once; default `Are you sure?`. At most 1024 bytes; may be empty. `--` ends option parsing, so a prompt may start with `-`. |
 | `-d yes\|no\|none`, `--default yes\|no\|none`, `--default=...` | What Enter answers (`none` is the default: Enter is ignored and the user must press `y` or `n`). Values are case-sensitive. At most once. |
 | `-h`, `--help` | Print the help on stdout, exit 0. |
-| `-V`, `--version` (top level only) | Print `kogatana 0.1.0` on stdout, exit 0. |
+| `-V`, `--version` (top level only) | Print `kogatana <major>.<minor>.<patch>` on stdout, exit 0. |
 
 Options are processed left to right; the first error wins, and `--help` seen before an error wins
 over later arguments. The values `yes`/`no`/`none` are the whole grammar of `--default`; there are
@@ -109,8 +115,10 @@ is never reported as yes or no.
 - **UI:** drawn through Kuchi on the **alternate screen** (`kuchi_enter_alt`), as one line:
   the prompt in bold, then `[y/n]` (`[Y/n]` / `[y/N]` with a default; the default letter is
   bold). It leaves no trace on the normal screen. Colours follow Kuchi's capability level
-  (`NO_COLOR` gives plain text). The prompt is clipped by display width (`irodori_width`),
-  ending in `…` when cut; a resize redraws.
+  (`NO_COLOR` gives plain text); the accent is one truecolor value (`#56B6C2`) that Irodori
+  degrades to the level (256: xterm index 73, 16: cyan). The prompt is cut by display width with
+  `irodori_truncate` (a wide character or a base with its combining marks is never split),
+  ending in `…` (U+2026) when cut; a resize redraws.
 - **Restore:** `kuchi_close` runs on every path after a successful `kuchi_open` (answer,
   cancel, resize, input closed, draw error); fatal signals are covered by Kuchi's handlers, and
   `atexit` is the last net.
@@ -163,7 +171,7 @@ Works with (mirrors [relations.md#requires](relations.md#requires)):
 | Dependency | Kind | Min version |
 |------------|------|-------------|
 | Kuchi | hard | v0.1.0 (M0) |
-| Irodori | hard | v0.1.0 (M0) |
+| Irodori | hard | v0.2.0 (truncate, degrade) |
 | Chakai | optional | v0.2.0 |
 | Toi | optional | v0.2.0 (M1) |
 | Ishidatami | transitive | via Chakai/Toi only |
@@ -193,10 +201,16 @@ Contract-level things NOT yet decided (resolved ones stay listed, marked **Resol
 - **Signals / Ctrl+C:** **Resolved for M0:** the Ctrl+C *key* is a cancel and exits 1; a real
   `SIGINT`/`SIGTERM` restores the terminal (Kuchi) and kills the process with that signal.
 - **Frame type for `kuchi_present`:** decided upstream in Kuchi v0.1.0 as a UTF-8 ANSI string (`const char *` + length); `kuchi_fake` captures that string. Still `experimental` until Kuchi v1.0.0.
-- **Clipping:** `confirm` clips with its own width-aware code over `irodori_width` (Irodori v0.1.0
-  has no truncate); switch to Irodori's truncate when Irodori M1 is tagged and pinned.
-- **Colour degrade:** Irodori v0.1.0 omits colours a level cannot express, so `confirm` picks its
-  accent per level itself (16: cyan, 256: index 74, truecolor: `#56B6C2`). Revisit with Irodori M1.
+- **Clipping:** **Resolved in v0.1.1:** `confirm` cuts the (sanitized) prompt with
+  `irodori_truncate` (ellipsis U+2026), and the bare `[y/n]` hint with a hard cut. The own
+  clipping code was removed. Sanitizing stays Kogatana's job (Irodori does not neutralise
+  controls) and runs before the cut, so every neutralised byte counts as one column.
+- **Colour degrade:** **Resolved in v0.1.1:** the accent is the single truecolor `#56B6C2` and
+  `irodori_render` (via `irodori_degrade`) degrades it: truecolor unchanged, 256 -> index 73
+  (`#5fafaf`), 16 -> cyan (SGR 36), none -> no colour. The only visible change against v0.1.0 is
+  256 colours: index 73 instead of the hand-picked 74 (`#5fafd7`), the nearer match for `#56B6C2`
+  by Irodori's redmean distance. Irodori marks the degrade algorithm as changeable in a later 0.x
+  tag, so a bump of `IRODORI_TAG` may shift the 256/16 values again (the goldens will say).
 - **Toi minimum version:** v0.2.0 assumed from Toi's multi-field milestone; confirm when tagged.
 - **Chakai v0.2.0:** assumed to contain what the optional one-shot target needs; confirm when tagged.
 - **Password-like input:** whether it exists, and its no-echo behavior (see [security.md](security.md)).

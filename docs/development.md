@@ -89,7 +89,7 @@ FetchContent_Declare(kuchi
   GIT_TAG        ${KUCHI_TAG})
 FetchContent_MakeAvailable(kuchi)   # provides Kuchi::kuchi
 
-set(IRODORI_TAG "v0.1.0" CACHE STRING "Irodori git tag to fetch (use a vX.Y.Z tag once released)")
+set(IRODORI_TAG "v0.2.0" CACHE STRING "Irodori git tag to fetch (use a vX.Y.Z tag once released)")
 FetchContent_Declare(irodori
   GIT_REPOSITORY https://github.com/Skpow1234/Irodori.git
   GIT_TAG        ${IRODORI_TAG})
@@ -98,8 +98,9 @@ FetchContent_MakeAvailable(irodori) # provides Irodori::irodori
 
 - One CACHE variable per dependency: `KUCHI_TAG`, `IRODORI_TAG` (and `CHAKAI_TAG`,
   `TOI_TAG` for the optional targets).
-- **Pins:** M0 pins `KUCHI_TAG` and `IRODORI_TAG` to `v0.1.0`. Bump them only after the upstream
-  tag exists, then run the unit and integration tests.
+- **Pins:** v0.1.1 pins `KUCHI_TAG` to `v0.1.0` and `IRODORI_TAG` to `v0.2.0` (v0.1.0 pinned both
+  to `v0.1.0`). Bump them only after the upstream tag exists, then run the unit and integration
+  tests.
 - **Order:** FetchContent keeps the first declaration of a name. Kuchi and Irodori have no
   upstream dependencies, so nothing overlaps; if an optional target (Chakai, Toi) is added later,
   declare Kuchi and Irodori before it so Kogatana's pins win.
@@ -181,8 +182,8 @@ Fakes replace upstream **behavior** (tty I/O), never upstream headers.
 
 | CTest label | What it covers | Needs |
 |-------------|----------------|-------|
-| `unit` | Argument parsing, the key state machine, view goldens at every colour level, exit codes and restore on every path, help/version; the prompt is driven by `kuchi_fake` (scripted keys in, captured frames out) | No terminal, no network |
-| `integration` | The real `kogatana` binary (real Kuchi/Irodori) inside a pseudo-terminal it creates: keys, resize, signals, termios restored, not-a-tty cases (`tests/test_confirm_pty.c`, Linux only) | A pty (works in a plain Podman container); no Windows console test |
+| `unit` | Argument parsing, the key state machine, view goldens at every colour level, truncation and sanitizing at the cut, Irodori degrade per level, exit codes and restore on every path, help/version; the prompt is driven by `kuchi_fake` (scripted keys in, captured frames out) | No terminal, no network |
+| `integration` | The real `kogatana` binary (real Kuchi/Irodori) inside a pseudo-terminal it creates: keys, resize, signals, colour frames at truecolor / 256 / 16, termios restored, not-a-tty cases (`tests/test_confirm_pty.c`, Linux only) | A pty (works in a plain Podman container); no Windows console test |
 
 Fakes:
 
@@ -190,7 +191,10 @@ Fakes:
 |------|---------------------------|--------------------------------|--------------|
 | `kuchi_fake` | Kuchi tty I/O: scripted keys in, captured frames out | Every function of `kuchi/kuchi.h` the prompts call: `kuchi_open` (configurable result), `kuchi_close`, `kuchi_enter_alt` / `kuchi_leave_alt`, `kuchi_size`, `kuchi_color_level`, `kuchi_poll` (scripted key/resize/error events; `KUCHI_ERR_IO` when the script runs dry, like closed input), `kuchi_present` (captures frames, can be told to fail), `kuchi_strerror`; it counts open/close/alt calls so tests can prove the terminal was restored | `tests/fakes/kuchi_fake.c` |
 
-Irodori is pure (styling/width), so it is used for real in unit tests; no fake is planned.
+Irodori is pure (styling, width, truncate, degrade), so it is used for real in unit tests; no fake is planned.
+Tests never hard-code the Kogatana version: the unit tests compare against `project(VERSION)`
+(passed in as `KOGATANA_EXPECT_*`, also to the pty test), so a release bump only touches
+`CMakeLists.txt`, `include/kogatana/kogatana.h` and the changelog.
 
 What can NOT run in a container: Windows Terminal behavior, a real terminal emulator and the
 Windows console backend (the pty tests only prove the POSIX side).

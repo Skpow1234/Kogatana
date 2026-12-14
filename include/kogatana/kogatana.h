@@ -22,7 +22,7 @@ extern "C" {
 /* Keep in sync with project(Kogatana VERSION ...) in CMakeLists.txt (checked at configure time). */
 #define KOGATANA_VERSION_MAJOR 0
 #define KOGATANA_VERSION_MINOR 1
-#define KOGATANA_VERSION_PATCH 0
+#define KOGATANA_VERSION_PATCH 1
 
 #define KOGATANA_STR_(x) #x
 #define KOGATANA_STR(x) KOGATANA_STR_(x)
@@ -136,8 +136,8 @@ void kogatana_confirm_init(KogatanaConfirm *s, const char *prompt, KogatanaDefau
 KogatanaDecision kogatana_confirm_update(KogatanaConfirm *s, const KuchiEvent *ev);
 
 /*
- * Build the frame for kuchi_present(): clear screen + one styled line (the prompt, clipped to
- * the width, then the "[y/n]" hint with the default letter capitalised). `cols` <= 0 means
+ * Build the frame for kuchi_present(): clear screen + one styled line (the prompt, cut with
+ * irodori_truncate() to the width and ending in U+2026 when cut, then the "[y/n]" hint with the default letter capitalised). `cols` <= 0 means
  * "unknown" and is treated as 80. Returns the byte count (NUL-terminated) or a negative
  * irodori_status when `dst` is too small (all-or-nothing: dst[0] = '\0').
  */

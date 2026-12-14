@@ -98,22 +98,16 @@ static IrodoriStyle style_punct(void)
     return irodori_style_with_attrs(irodori_style_plain(), IRODORI_ATTR_DIM);
 }
 
-/* The accent is chosen per level because Irodori v0.1.0 does not degrade colors itself. */
-static uint32_t accent(irodori_color_level level)
-{
-    switch (level) {
-    case IRODORI_COLOR_TRUE:
-        return irodori_color_rgb(0x56, 0xB6, 0xC2);
-    case IRODORI_COLOR_256:
-        return irodori_color_indexed(74);
-    default:
-        return irodori_color_indexed(6); /* cyan */
-    }
-}
+/* One truecolor accent (#56B6C2) for every level: irodori_render() degrades the style to the
+ * level itself (irodori_degrade: RGB -> xterm-256 -> 16 -> none), so nothing is chosen here. */
+#define ACCENT_R 0x56
+#define ACCENT_G 0xB6
+#define ACCENT_B 0xC2
 
-static IrodoriStyle style_answer(int is_default, irodori_color_level level)
+static IrodoriStyle style_answer(int is_default)
 {
-    IrodoriStyle s = irodori_style_with_fg(irodori_style_plain(), accent(level));
+    IrodoriStyle s = irodori_style_with_fg(irodori_style_plain(),
+                                           irodori_color_rgb(ACCENT_R, ACCENT_G, ACCENT_B));
 
     return is_default ? irodori_style_with_attrs(s, IRODORI_ATTR_BOLD) : s;
 }
@@ -131,36 +125,6 @@ static int append(char *dst, size_t cap, size_t *n, const char *text, IrodoriSty
     return 0;
 }
 
-/* Longest prefix of valid UTF-8 `s` (on a character boundary) that fits in maxcols columns. */
-static size_t clip_len(const char *s, int maxcols)
-{
-    size_t len = strlen(s);
-    size_t best = 0;
-    size_t i = 0;
-
-    if (maxcols <= 0) {
-        return 0;
-    }
-    if (irodori_width(s, len) <= maxcols) {
-        return len;
-    }
-    while (i < len) {
-        size_t j = i + 1;
-        int w;
-
-        while (j < len && ((unsigned char)s[j] & 0xC0) == 0x80) {
-            j++;
-        }
-        w = irodori_width(s, j);
-        if (w < 0 || w > maxcols) {
-            break;
-        }
-        best = j;
-        i = j;
-    }
-    return best;
-}
-
 int kogatana_confirm_view(char *dst, size_t cap, const KogatanaConfirm *s, int cols,
                           irodori_color_level level)
 {
@@ -170,7 +134,6 @@ int kogatana_confirm_view(char *dst, size_t cap, const KogatanaConfirm *s, int c
     const char *yes_text;
     const char *no_text;
     size_t n = 0;
-    size_t keep;
     int avail;
     int rc;
 
@@ -199,6 +162,7 @@ int kogatana_confirm_view(char *dst, size_t cap, const KogatanaConfirm *s, int c
     if (avail < 1) {
         /* Too narrow for anything but the hint: show it unstyled, clipped by columns. */
         char plain[6];
+        char hint[6];
 
         plain[0] = '[';
         plain[1] = yes_text[0];
@@ -206,23 +170,21 @@ int kogatana_confirm_view(char *dst, size_t cap, const KogatanaConfirm *s, int c
         plain[3] = no_text[0];
         plain[4] = ']';
         plain[5] = '\0';
-        keep = clip_len(plain, cols);
-        plain[keep] = '\0';
-        rc = append(dst, cap, &n, plain, irodori_style_plain(), level);
+        /* Hard cut (no ellipsis) at `cols` columns; a negative status is passed on. */
+        rc = irodori_truncate(hint, sizeof hint, plain, IRODORI_NPOS, cols, NULL);
+        if (rc >= 0) {
+            rc = append(dst, cap, &n, hint, irodori_style_plain(), level);
+        }
         goto done;
     }
 
     if (safe[0] != '\0') {
-        keep = clip_len(safe, avail);
-        if (keep < strlen(safe)) { /* clipped: make room for the ellipsis */
-            keep = clip_len(safe, avail - 1);
-            memcpy(shown, safe, keep);
-            memcpy(shown + keep, ELLIPSIS, sizeof ELLIPSIS);
-        } else {
-            memcpy(shown, safe, keep);
-            shown[keep] = '\0';
+        /* Fits: unchanged. Otherwise cut on a layout unit (never inside a wide character or
+         * a base + combining marks) with U+2026 as the last column(s). */
+        rc = irodori_truncate(shown, sizeof shown, safe, IRODORI_NPOS, avail, ELLIPSIS);
+        if (rc >= 0) {
+            rc = append(dst, cap, &n, shown, style_prompt(), level);
         }
-        rc = append(dst, cap, &n, shown, style_prompt(), level);
         if (rc == 0) {
             rc = append(dst, cap, &n, " ", irodori_style_plain(), level);
         }
@@ -233,14 +195,14 @@ int kogatana_confirm_view(char *dst, size_t cap, const KogatanaConfirm *s, int c
 
     rc = append(dst, cap, &n, "[", style_punct(), level);
     if (rc == 0) {
-        rc = append(dst, cap, &n, yes_text, style_answer(s->def == KOGATANA_DEFAULT_YES, level),
+        rc = append(dst, cap, &n, yes_text, style_answer(s->def == KOGATANA_DEFAULT_YES),
                     level);
     }
     if (rc == 0) {
         rc = append(dst, cap, &n, "/", style_punct(), level);
     }
     if (rc == 0) {
-        rc = append(dst, cap, &n, no_text, style_answer(s->def == KOGATANA_DEFAULT_NO, level),
+        rc = append(dst, cap, &n, no_text, style_answer(s->def == KOGATANA_DEFAULT_NO),
                     level);
     }
     if (rc == 0) {

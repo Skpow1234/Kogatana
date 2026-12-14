@@ -28,6 +28,12 @@
 #include <unistd.h>
 
 #define EXPECT_TIMEOUT_MS 8000
+
+/* The version the binary must report: handed in by tests/CMakeLists.txt (project(VERSION)). */
+#define STR_(x) #x
+#define STR(x) STR_(x)
+#define EXPECT_VERSION \
+    STR(KOGATANA_EXPECT_MAJOR) "." STR(KOGATANA_EXPECT_MINOR) "." STR(KOGATANA_EXPECT_PATCH)
 #define ALT_ENTER "\x1b[?1049h"
 #define ALT_LEAVE "\x1b[?1049l"
 
@@ -132,9 +138,15 @@ static int start_full(int cols, int rows, int color, int err_null, const char *c
         sigemptyset(&none);
         sigprocmask(SIG_SETMASK, &none, NULL);
         setrlimit(RLIMIT_CORE, &nocore);
-        setenv("TERM", "xterm-256color", 1);
-        if (color) {
-            setenv("COLORTERM", "truecolor", 1);
+        /* color: 0 none (NO_COLOR), 1 truecolor, 2 xterm-256color, 3 plain xterm (16 colors) */
+        setenv("TERM", color == 3 ? "xterm" : "xterm-256color", 1);
+        unsetenv("WT_SESSION");
+        if (color != 0) {
+            if (color == 1) {
+                setenv("COLORTERM", "truecolor", 1);
+            } else {
+                unsetenv("COLORTERM");
+            }
             unsetenv("NO_COLOR");
         } else {
             unsetenv("COLORTERM");
@@ -500,6 +512,44 @@ static void scenario_truecolor_frame(void)
     finish_session();
 }
 
+/* 256-color terminal: the single truecolor accent is degraded by Irodori (#56B6C2 -> index 73). */
+static void scenario_color256_frame(void)
+{
+    static const char *const a[] = {"confirm", "--default", "no", "Go?", NULL};
+
+    if (start_full(80, 24, 2, 0, a) != 0 || !expect(ALT_ENTER) ||
+        !expect("\x1b[1mGo?\x1b[0m ") || !expect("\x1b[1;38;5;73mN\x1b[0m")) {
+        CHECK(0);
+        dump_tail();
+        finish_session();
+        return;
+    }
+    CHECK(!output_contains("38;2;"));
+    send_keys("y");
+    CHECK(expect(ALT_LEAVE));
+    check_exit(0);
+    finish_session();
+}
+
+/* 16-color terminal: the accent is degraded to cyan (SGR 36), no 38;5 / 38;2 sequences. */
+static void scenario_color16_frame(void)
+{
+    static const char *const a[] = {"confirm", "--default", "yes", "Go?", NULL};
+
+    if (start_full(80, 24, 3, 0, a) != 0 || !expect(ALT_ENTER) ||
+        !expect("\x1b[1mGo?\x1b[0m ") || !expect("\x1b[1;36mY\x1b[0m")) {
+        CHECK(0);
+        dump_tail();
+        finish_session();
+        return;
+    }
+    CHECK(!output_contains("38;2;"));
+    CHECK(!output_contains("38;5;"));
+    send_keys("n");
+    CHECK(expect(ALT_LEAVE));
+    check_exit(1);
+    finish_session();
+}
 static void scenario_hostile_prompt(void)
 {
     static const char *const a[] = {"confirm", "evil\x1b]0;pwned\x07 title\x1b[2J", NULL};
@@ -712,7 +762,7 @@ static void scenario_version(void)
 
     CHECK(run_captured(a, K_NULL, K_PIPE, &c) == 0);
     CHECK(WIFEXITED(c.status) && WEXITSTATUS(c.status) == 0);
-    CHECK(strcmp(c.out, "kogatana 0.1.0\n") == 0);
+    CHECK(strcmp(c.out, "kogatana " EXPECT_VERSION "\n") == 0);
     CHECK(c.err[0] == '\0');
 }
 
@@ -736,6 +786,8 @@ int main(int argc, char **argv)
         {"sigint_signal", scenario_sigint_signal},
         {"stderr_redirected", scenario_stderr_redirected},
         {"truecolor_frame", scenario_truecolor_frame},
+        {"color256_frame", scenario_color256_frame},
+        {"color16_frame", scenario_color16_frame},
         {"hostile_prompt", scenario_hostile_prompt},
         {"utf8_prompt", scenario_utf8_prompt},
         {"not_a_tty_all", scenario_not_a_tty_all},

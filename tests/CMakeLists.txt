@@ -35,6 +35,10 @@ kogatana_add_unit_test(test_run)
 # POSIX pseudo-terminal integration tests. Linux only; there is no automated Windows console test.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING)
   add_executable(test_confirm_pty test_confirm_pty.c)
+  target_compile_definitions(test_confirm_pty PRIVATE
+    KOGATANA_EXPECT_MAJOR=${PROJECT_VERSION_MAJOR}
+    KOGATANA_EXPECT_MINOR=${PROJECT_VERSION_MINOR}
+    KOGATANA_EXPECT_PATCH=${PROJECT_VERSION_PATCH})
   kogatana_configure_target(test_confirm_pty)
   find_library(KOGATANA_UTIL_LIBRARY util) # openpty(): separate libutil on glibc < 2.34
   if(KOGATANA_UTIL_LIBRARY)
@@ -44,7 +48,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CROSSCOMPILING)
   foreach(_scenario
       yes_key no_key enter_default_yes enter_default_no enter_without_default
       esc ctrl_c ctrl_d other_keys_are_ignored resize sigterm sigint_signal
-      stderr_redirected truecolor_frame hostile_prompt utf8_prompt
+      stderr_redirected truecolor_frame color256_frame color16_frame hostile_prompt utf8_prompt
       not_a_tty_all not_a_tty_stdout_pipe not_a_tty_stdin_pipe usage_error help version)
     add_test(NAME test_confirm_pty.${_scenario}
              COMMAND test_confirm_pty $<TARGET_FILE:kogatana> ${_scenario})
