@@ -1,33 +1,51 @@
 # Kogatana - Architecture
 
-## Suggested layout
+## Layout
 
 ```text
-kogatana/
-  include/kogatana/kogatana.h   /* optional shared parsing (internal) */
+Kogatana/
+  include/kogatana/kogatana.h   shared internal API: version, exit codes, parsing, confirm core
   src/
-    main.c
-    cmd_confirm.c
-    cmd_choose.c
-    cmd_input.c
-    cmd_style.c
-  cmake/Dependencies.cmake      /* FetchContent pins: KUCHI_TAG, IRODORI_TAG, ... */
+    main.c                      entry point: stdio sinks -> kogatana_run()
+    run.c                       dispatcher, help/version text, usage-error reporting
+    args.c                      command-line parsing (pure)
+    text.c                      sanitize untrusted text, Kuchi -> Irodori color level
+    confirm.c                   confirm core (pure): key -> decision state machine, view, exit codes
+    cmd_confirm.c               confirm runtime: the only code that talks to Kuchi
+    (cmd_choose.c, cmd_input.c, cmd_style.c   planned: M1 / M3)
+  cmake/Dependencies.cmake      FetchContent pins: KUCHI_TAG, IRODORI_TAG (v0.1.0)
   tests/
-    fakes/                      /* kuchi_fake: scripted keys in, captured frames out */
-  docs/
-    stdout-contract.md          /* planned */
-    contract.md, relations.md, ...
-  CMakeLists.txt
-  CHANGELOG.md
-  Containerfile
-  .gitignore
-  README.md
+    kogatana_test.h             tiny test helper (each TEST() is its own CTest case)
+    fakes/kuchi_fake.{c,h}      scripted keys in, captured frames out, call counters
+    test_args.c, test_confirm_update.c, test_confirm_view.c,
+    test_cmd_confirm.c, test_run.c        label `unit`
+    test_confirm_pty.c          label `integration`: real binary in a pty (Linux)
+  .github/workflows/ci.yml      Ubuntu gcc (unit + integration), Windows MSVC (unit)
+  docs/                         contract.md, relations.md, ...  (stdout-contract.md planned)
+  CMakeLists.txt, CHANGELOG.md, Containerfile, .gitignore, README.md
 ```
+
+Targets: `kogatana` (the executable, alias `Kogatana::kogatana`) and the internal static library
+`kogatana_core` (everything but `main()`). `kogatana_core` uses Kuchi's functions but is not
+linked to the Kuchi library: the executable links the real one, the unit tests link
+`tests/fakes/kuchi_fake.c`. Only the headers come from the fetched Kuchi.
+
+### The confirm split
+
+```text
+argv ──► args.c ──► KogatanaArgs ──► cmd_confirm.c ──► Kuchi (open, alt screen, poll, present, close)
+                                          │  ▲
+              KuchiEvent ─► confirm.c: kogatana_confirm_update()   (state machine)
+              state/size/level ─► confirm.c: kogatana_confirm_view() ─► frame string (Irodori)
+```
+
+Everything left of `cmd_confirm.c` and the two `confirm.c` functions is pure and unit-tested
+without a terminal; `cmd_confirm.c` is tested with `kuchi_fake` and, for real, in the pty tests.
+The UI uses the alternate screen because `kuchi_present` always starts with cursor-home.
 
 May live as `cmd/kogatana` inside a monorepo.
 
 ---
-
 ## CLI sketch
 
 ```text
@@ -42,10 +60,10 @@ kogatana style   --bold --fg 39 "hello"
 | Stream | Use |
 |--------|-----|
 | **stdout** | Machine-consumed result only (selection text, input value) |
-| **stderr** | Prompts UI / errors when needed |
+| **stderr** | Errors (M0: the prompt UI is drawn by Kuchi on the alternate screen of the terminal on fd 0/1, not on stderr; see [contract.md](contract.md#where-the-ui-is-drawn)) |
 | **exit 0** | Success / yes |
 | **exit 1** | No / cancel / soft failure |
-| **exit 2+** | Usage / hard errors |
+| **exit 2+** | Usage / hard errors (M0: 2 usage, 3 no terminal, 4 terminal error) |
 
 Document this in `docs/stdout-contract.md` (planned) and do not break it lightly. Contract status: see [contract.md](contract.md).
 

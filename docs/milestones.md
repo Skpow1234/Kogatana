@@ -13,11 +13,17 @@
 **Goal:** `kogatana confirm` works as a one-shot prompt with a guaranteed terminal restore.
 
 **Deliverables:**
-- [ ] `kogatana confirm` with Kuchi restore
-- [ ] exit 0/1 contract
-- [ ] Works on Windows Terminal + one Unix shell
+- [x] `kogatana confirm` with Kuchi restore - prompt from `PROMPT` / `--prompt`, `--default yes|no|none`, y/n/Enter/Esc/Ctrl+C/Ctrl+D, alt-screen UI with width-aware clipping and colour levels, `kuchi_close` on every path; 20 + 18 + 24 + 23 + 12 unit cases (arguments, key state machine, view goldens, runtime with `kuchi_fake`, dispatcher/version)
+- [x] exit 0/1 contract - 0 yes, 1 no/cancel, 2 usage, 3 no terminal, 4 terminal error ([contract.md](contract.md#exit-codes)); 22 pty scenarios in `ctest -L integration`
+- [ ] Works on Windows Terminal + one Unix shell - the code is portable (only Kuchi/Irodori/stdio) and the Unix side is verified through a pseudo-terminal, but nothing has run on Windows yet, so this stays unticked
 
 **Verify:** `ctest -L unit` (argument parsing, exit codes with `kuchi_fake`); `ctest -L integration` and a manual run of `kogatana confirm --prompt "Apply changes?"; echo $?` on a real tty.
+
+**Scope notes (honest status):**
+- Verified on Linux (gcc 15 in Podman, `-Werror`: Debug, Release, ASan + UBSan; Kuchi and Irodori fetched by tag `v0.1.0` from a clean build directory; the 22 pty scenarios repeated 50 times serially and 30 times in parallel without a failure). **Not** run on native Windows / MSVC (the Windows CI job is configured but unverified, and Kuchi's Windows backend has never run), and the binary has only been driven through a pseudo-terminal, not a real terminal emulator (Windows Terminal, xterm, ...).
+- `confirm` needs a terminal on **both** stdin and stdout (Kuchi v0.1.0 draws on fd 1 and reads fd 0): with a piped stdout or stdin it exits 3. Recorded as "needs Kuchi change" in [contract.md](contract.md#open-items).
+- Clipping uses a small width-correct clip over `irodori_width` (Irodori v0.1.0 has no truncate or degrade), see [contract.md](contract.md#open-items).
+- No Chakai / Toi / Ishidatami: the prompt loop is hand-rolled on Kuchi + Irodori.
 
 **Requires:** Kuchi >= v0.1.0, Irodori >= v0.1.0.
 

@@ -5,6 +5,34 @@ Scriptable CLI helpers for the Chakai Stack. C17 programs + thin libraries.
 
 Requires: Kuchi >= v0.1.0, Irodori >= v0.1.0 (optional targets: Chakai >= v0.2.0, Toi >= v0.2.0). See [docs/relations.md](docs/relations.md#requires).
 
+## Status
+
+M0 (`confirm`, target tag v0.1.0) is implemented; `choose`, `input` and `style` come later
+(see [docs/milestones.md](docs/milestones.md)).
+
+```text
+kogatana confirm [--prompt TEXT | TEXT] [--default yes|no|none]
+kogatana --help | --version
+```
+
+```bash
+if kogatana confirm "Apply changes?" --default no; then echo applied; fi
+kogatana confirm --prompt "Continue?"; echo "exit=$?"
+```
+
+`y`/`n` answer, Enter takes `--default`, Esc/Ctrl+C/Ctrl+D cancel. Exit codes: `0` yes, `1` no or
+cancelled, `2` usage error, `3` no terminal, `4` terminal error. The answer is the exit code; nothing is
+written to stdout. `confirm` needs a terminal on **both** stdin and stdout (Kuchi v0.1.0), so
+`$(kogatana confirm ...)` and `echo y | kogatana confirm` exit 3. Details:
+[docs/contract.md](docs/contract.md#cli-confirm-m0).
+
+Build and test (Linux, Podman; Kuchi and Irodori are fetched by tag):
+
+```powershell
+podman build -t kogatana-dev -f Containerfile .
+podman run --rm -v "${PWD}:/work/Kogatana" -w /work/Kogatana kogatana-dev bash -c "cmake -S . -B /tmp/b -G Ninja -DKOGATANA_WARNINGS_AS_ERRORS=ON && cmake --build /tmp/b && ctest --test-dir /tmp/b --output-on-failure"
+```
+
 ## Documentation
 
 All project documentation lives in [`docs/`](docs/).
@@ -23,6 +51,9 @@ All project documentation lives in [`docs/`](docs/).
 ## Root files
 
 - `CHANGELOG.md` - release notes
+- `CMakeLists.txt`, `cmake/Dependencies.cmake` - build and pinned upstream tags (Kuchi, Irodori)
+- `include/`, `src/`, `tests/` - code, unit tests (`unit`) and pty tests (`integration`)
+- `.github/workflows/ci.yml` - CI (Ubuntu gcc, Windows MSVC)
 - `Containerfile` - Linux gcc build/test image (Podman or Docker)
 - `CONTRIBUTING.md` - rules: compile and test before pushing; at least 5 unit tests per feature (read it before contributing)
 

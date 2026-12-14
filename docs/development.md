@@ -1,10 +1,14 @@
 # Kogatana - Local development
 
-How to build, test and run Kogatana locally. The commands assume the project
-has a `CMakeLists.txt` (see [architecture.md](architecture.md) for the planned layout).
+How to build, test and run Kogatana locally (layout: [architecture.md](architecture.md)).
 
-Kogatana is a set of executables. Interactive commands need a real tty, so use
-`podman run -it`. Piping stdout works without one.
+Kogatana is a set of executables. Interactive commands need a real terminal on **both**
+stdin and stdout (Kuchi v0.1.0 limitation, see [contract.md](contract.md#where-the-ui-is-drawn)),
+so use `podman run -it` to try them by hand. `--help`, `--version` and usage errors work
+without a terminal.
+
+CMake options: `-DKOGATANA_WARNINGS_AS_ERRORS=ON` (CI uses it on Linux) and
+`-DKOGATANA_BUILD_TESTS=OFF` (tests default to ON only when Kogatana is the top-level project).
 
 ## Quick start (this repo only)
 
@@ -45,6 +49,27 @@ ctest --test-dir build-linux -L unit --output-on-failure
 Use a separate build folder per environment (`build-win`, `build-linux`, `build-msvc`)
 so CMake caches do not clash.
 
+The exact check that is run before every push (a throw-away build directory inside the
+container, so no root-owned files land in the repo; fetches Kuchi and Irodori by tag):
+
+```powershell
+podman build -t kogatana-dev -f Containerfile .
+podman run --rm -v "${PWD}:/work/Kogatana" -w /work/Kogatana kogatana-dev bash -c "cmake -S . -B /tmp/b -G Ninja -DKOGATANA_WARNINGS_AS_ERRORS=ON && cmake --build /tmp/b && ctest --test-dir /tmp/b --output-on-failure"
+```
+
+Release and ASan + UBSan variants, and flakiness checks for the pty tests:
+
+```powershell
+podman run --rm -v "${PWD}:/work/Kogatana" -w /work/Kogatana kogatana-dev bash -c "cmake -S . -B /tmp/r -G Ninja -DCMAKE_BUILD_TYPE=Release -DKOGATANA_WARNINGS_AS_ERRORS=ON && cmake --build /tmp/r && ctest --test-dir /tmp/r --output-on-failure"
+podman run --rm -v "${PWD}:/work/Kogatana" -w /work/Kogatana kogatana-dev bash -c "cmake -S . -B /tmp/a -G Ninja -DCMAKE_BUILD_TYPE=Debug -DKOGATANA_WARNINGS_AS_ERRORS=ON -DCMAKE_C_FLAGS='-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer' -DCMAKE_EXE_LINKER_FLAGS='-fsanitize=address,undefined' && cmake --build /tmp/a && ctest --test-dir /tmp/a --output-on-failure && ctest --test-dir /tmp/a -L integration --repeat until-fail:30"
+```
+
+Try `confirm` by hand in a pseudo-terminal; the answer is the exit code:
+
+```powershell
+podman run --rm -it -v "${PWD}:/work/Kogatana" -w /work/Kogatana kogatana-dev bash -c "cmake -S . -B /tmp/b -G Ninja >/dev/null && cmake --build /tmp/b >/dev/null && /tmp/b/kogatana confirm --prompt 'Apply changes?' --default no; echo exit=`$?"
+```
+
 ---
 
 ## Dependencies
@@ -53,7 +78,7 @@ Authoritative list: [relations.md#requires](relations.md#requires). Kogatana nee
 Kuchi and Irodori (hard); Chakai and Toi are optional targets.
 
 Dependencies are resolved by git tag with CMake `FetchContent`, declared in
-`cmake/Dependencies.cmake` (planned file):
+`cmake/Dependencies.cmake`:
 
 ```cmake
 # cmake/Dependencies.cmake
@@ -73,8 +98,14 @@ FetchContent_MakeAvailable(irodori) # provides Irodori::irodori
 
 - One CACHE variable per dependency: `KUCHI_TAG`, `IRODORI_TAG` (and `CHAKAI_TAG`,
   `TOI_TAG` for the optional targets).
-- **Bootstrap rule:** until the first tag of a dependency exists, the default pin is
-  `main`. This is temporary; switch the default to the tag (e.g. `v0.1.0`) as soon as it exists.
+- **Pins:** M0 pins `KUCHI_TAG` and `IRODORI_TAG` to `v0.1.0`. Bump them only after the upstream
+  tag exists, then run the unit and integration tests.
+- **Order:** FetchContent keeps the first declaration of a name. Kuchi and Irodori have no
+  upstream dependencies, so nothing overlaps; if an optional target (Chakai, Toi) is added later,
+  declare Kuchi and Irodori before it so Kogatana's pins win.
+- **Headers vs behavior:** `kogatana_core` takes only Kuchi's *include directories* from the
+  fetched `Kuchi::kuchi` target; the `kogatana` executable links the real library, the unit tests
+  link `tests/fakes/kuchi_fake.c` instead.
 - **Optional dependencies** are separate optional targets, OFF by default, fetched only
   when ON, and never required to build the core:
 
@@ -138,7 +169,7 @@ Keep personal overrides in `CMakeUserPresets.json` (gitignored):
 ```
 
 **Release flow:** tag the upstream (e.g. Kuchi `v0.1.0`) -> bump `KUCHI_TAG` here ->
-run the integration tests (`ctest -L integration`, needs a real tty).
+run the integration tests (`ctest -L integration`, drives the binary through a pty; Linux only).
 
 ---
 
@@ -150,19 +181,19 @@ Fakes replace upstream **behavior** (tty I/O), never upstream headers.
 
 | CTest label | What it covers | Needs |
 |-------------|----------------|-------|
-| `unit` | Argument parsing; stdout/exit-code behavior with piped stdin/stdout; prompts driven by `kuchi_fake` (scripted keys in, captured frames out) | No terminal, no network |
-| `integration` | A real tty run of each command (`confirm`, `choose`, `input`, later `style`) against real Kuchi/Irodori | Real tty; not in a plain container |
+| `unit` | Argument parsing, the key state machine, view goldens at every colour level, exit codes and restore on every path, help/version; the prompt is driven by `kuchi_fake` (scripted keys in, captured frames out) | No terminal, no network |
+| `integration` | The real `kogatana` binary (real Kuchi/Irodori) inside a pseudo-terminal it creates: keys, resize, signals, termios restored, not-a-tty cases (`tests/test_confirm_pty.c`, Linux only) | A pty (works in a plain Podman container); no Windows console test |
 
 Fakes:
 
-| Fake | Replaces upstream behavior | Minimal subset it must provide | Planned path |
+| Fake | Replaces upstream behavior | What it provides | Path |
 |------|---------------------------|--------------------------------|--------------|
-| `kuchi_fake` | Kuchi tty I/O: scripted keys in, captured frames out | The Kuchi functions the prompts call: `kuchi_open`, `kuchi_close`, `kuchi_size`, `kuchi_color_level`, `kuchi_poll` (returns scripted key events), `kuchi_present` (captures frames); `kuchi_enter_alt` / `kuchi_leave_alt` only if the prompts use them | `tests/fakes/kuchi_fake.c` |
+| `kuchi_fake` | Kuchi tty I/O: scripted keys in, captured frames out | Every function of `kuchi/kuchi.h` the prompts call: `kuchi_open` (configurable result), `kuchi_close`, `kuchi_enter_alt` / `kuchi_leave_alt`, `kuchi_size`, `kuchi_color_level`, `kuchi_poll` (scripted key/resize/error events; `KUCHI_ERR_IO` when the script runs dry, like closed input), `kuchi_present` (captures frames, can be told to fail), `kuchi_strerror`; it counts open/close/alt calls so tests can prove the terminal was restored | `tests/fakes/kuchi_fake.c` |
 
 Irodori is pure (styling/width), so it is used for real in unit tests; no fake is planned.
 
-What can NOT run in a container: the `integration` tier (real tty, Windows Terminal
-behavior, Ctrl+C/restore on a real terminal, the Windows console backend).
+What can NOT run in a container: Windows Terminal behavior, a real terminal emulator and the
+Windows console backend (the pty tests only prove the POSIX side).
 
 ---
 
@@ -185,7 +216,7 @@ cmake --build build-linux
 ctest --test-dir build-linux -L unit --output-on-failure
 ```
 
-Kogatana needs `-it` for interactive commands; piping stdout works without a tty.
+Trying `kogatana confirm` by hand needs `-it`; the tests do not (they create their own pty). With stdout or stdin piped, `confirm` exits 3 (see [contract.md](contract.md#where-the-ui-is-drawn)).
 
 If the mount is empty, run `podman machine start` first and make sure the repo
 is under a folder shared with the Podman machine (`C:\Users\...` by default).

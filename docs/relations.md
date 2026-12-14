@@ -15,6 +15,12 @@ optional targets, OFF by default, never needed to build the core.
 
 Notes:
 
+- **M0 (v0.1.0) pins exactly Kuchi `v0.1.0` and Irodori `v0.1.0`** (`KUCHI_TAG` / `IRODORI_TAG` in
+  `cmake/Dependencies.cmake`) and uses nothing else upstream. From Kuchi: `kuchi_open`/`close`,
+  `kuchi_enter_alt`, `kuchi_poll` (key + resize events), `kuchi_present`, `kuchi_size`,
+  `kuchi_color_level`. From Irodori: `irodori_width`, `irodori_render` and the style builders.
+  Kuchi v0.1.0 requires stdin and stdout both to be terminals; see
+  [contract.md](contract.md#where-the-ui-is-drawn).
 - Ishidatami is **not** a dependency of Kogatana. Enabling `KOGATANA_WITH_CHAKAI` or
   `KOGATANA_WITH_TOI` pulls Ishidatami in transitively; Kogatana does not use it directly.
 - The M0/M1 commands (`confirm`, `choose`, `input`) are built on Kuchi + Irodori with a
